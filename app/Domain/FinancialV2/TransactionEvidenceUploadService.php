@@ -54,7 +54,15 @@ final class TransactionEvidenceUploadService
         $prepared = $this->prepareUpload($entityId, $upload);
         $createdStorageObject = ! Storage::disk('local')->exists($prepared['storage_reference']);
         if ($createdStorageObject) {
-            Storage::disk('local')->put($prepared['storage_reference'], $prepared['contents']);
+            try {
+                $stored = Storage::disk('local')->put($prepared['storage_reference'], $prepared['contents']);
+            } catch (\Throwable $exception) {
+                report($exception);
+                $stored = false;
+            }
+            if (! $stored) {
+                throw new FinancialDomainException('E-ATTACHMENT-STORAGE', 'Lampiran gagal disimpan. Hubungi pengelola untuk memeriksa ruang disk dan izin folder storage/app.');
+            }
         }
 
         try {
@@ -208,7 +216,13 @@ final class TransactionEvidenceUploadService
     /** @return array{0:string,1:int,2:int} */
     private function normalizeImage(UploadedFile $upload): array
     {
-        if (! function_exists('imagecreatefromstring') || ! function_exists('imagewebp')) {
+        $decoder = match ((string) $upload->getMimeType()) {
+            'image/jpeg' => 'imagecreatefromjpeg',
+            'image/png' => 'imagecreatefrompng',
+            'image/webp' => 'imagecreatefromwebp',
+            default => '',
+        };
+        if (! function_exists($decoder) || ! function_exists('imagewebp')) {
             throw new FinancialDomainException('E-ATTACHMENT-CONVERSION', 'Konversi WebP belum tersedia pada server.');
         }
         $image = match ((string) $upload->getMimeType()) {

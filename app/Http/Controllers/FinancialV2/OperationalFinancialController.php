@@ -51,6 +51,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -166,15 +167,19 @@ final class OperationalFinancialController
                 return $this->success($request, 'Permintaan sebelumnya sudah diterima. Transaksi tidak dibuat ulang.', route('financial-v2.transactions.show', $existing), ['transaction_id' => $existing->id, 'duplicate' => true]);
             }
 
-            $transaction = match ($operation) {
-                'receipt' => $this->createReceipt($entity, $type, $input, $sourceKey, $actorId),
-                'payment' => $this->createPayment($entity, $type, $input, $sourceKey, $actorId),
-                'transfer' => $this->createTreasuryTransfer($entity, $type, $input, $sourceKey, $actorId),
-                'interfund' => $this->createInterfundTransfer($entity, $type, $input, $sourceKey, $actorId),
-                'realization' => $this->createRealization($entity, $type, $input, $sourceKey, $actorId),
-            };
+            $transaction = DB::transaction(function () use ($request, $operation, $entity, $type, $input, $sourceKey, $actorId, $definition) {
+                $transaction = match ($operation) {
+                    'receipt' => $this->createReceipt($entity, $type, $input, $sourceKey, $actorId),
+                    'payment' => $this->createPayment($entity, $type, $input, $sourceKey, $actorId),
+                    'transfer' => $this->createTreasuryTransfer($entity, $type, $input, $sourceKey, $actorId),
+                    'interfund' => $this->createInterfundTransfer($entity, $type, $input, $sourceKey, $actorId),
+                    'realization' => $this->createRealization($entity, $type, $input, $sourceKey, $actorId),
+                };
 
-            $this->attachUploadIfPresent($request, $entity, $transaction, $definition['evidence'], $actorId);
+                $this->attachUploadIfPresent($request, $entity, $transaction, $definition['evidence'], $actorId);
+
+                return $transaction;
+            });
 
             return $this->success($request, 'Draft tersimpan. '.$definition['label'].' dapat dilanjutkan dari halaman ini.', route('financial-v2.transactions.show', $transaction), ['transaction_id' => $transaction->id]);
         } catch (FinancialDomainException|FinancialPostingException|InvalidArgumentException $exception) {
@@ -242,62 +247,64 @@ final class OperationalFinancialController
         $actorId = $request->user()?->id;
 
         try {
-            $type = $this->transactionType($entity, self::OPERATIONS[$operation]['code']);
-            $fundId = $input['fund_id'] ?? null;
-            $programId = $input['program_id'] ?? null;
-            $allocationVersionId = null;
-            $fundingSources = null;
-            if ($operation === 'realization') {
-                [$fundId, $programId, $allocationVersionId, $allocationCategoryId] = $this->realizationDimensions($entity, $input['budget_allocation_version_id']);
-                $input['category_id'] = $allocationCategoryId;
-                $fundingSources = $this->realizationFundingSources($entity, $allocationVersionId, $input['funding_sources'] ?? null, $this->amount($input['amount']));
-            }
-            $financialAccount = $this->financialAccount($entity, $input['financial_account_id']);
-            $category = $this->category($entity, $input['category_id'], $type->id, $operation === 'realization' ? $allocationCategoryId : null);
-            $this->fund($entity, $fundId);
-            $this->program($entity, $programId);
-            $amount = $this->amount($input['amount']);
-            $resolved = $this->configurationResolver->resolve([
-                'accounting_entity_id' => $entity->id,
-                'transaction_type_id' => $type->id,
-                'date' => $input['date'],
-                'financial_account_id' => $financialAccount->id,
-                'fund_ids' => collect($fundingSources ?? [['fund_id' => $fundId]])->pluck('fund_id')->all(),
-                'category_id' => $category->id,
-                'program_id' => $programId,
-            ]);
-            $splitAccountId = $resolved->businessAccountId;
-            $counterparty = match ($operation) {
-                'receipt' => null,
-                'realization' => $this->paymentCounterparty($entity, $input['counterparty_id'] ?? null),
-                default => $this->counterpartyFromInput($entity, $input, $actorId, 'supplier'),
-            };
-
-            $this->lifecycle->updateDraft($transaction->id, [
-                'business_date' => $input['date'],
-                'accounting_date' => $input['date'],
-                'gross_amount' => $amount,
-                'primary_financial_account_id' => $financialAccount->id,
-                'counterparty_id' => $counterparty?->id,
-                'category_id' => $category->id,
-                'description' => $this->description($operation === 'receipt' ? ($input['source'] ?? null) : null, $input['description'] ?? null),
-            ], $actorId);
-            $splits = collect($fundingSources ?? [['fund_id' => $fundId, 'amount' => $amount]])
-                ->values()
-                ->map(fn (array $funding): array => [
-                    'account_id' => $splitAccountId,
-                    'split_amount' => $funding['amount'],
-                    'fund_id' => $funding['fund_id'],
-                    'program_id' => $programId,
+            return DB::transaction(function () use ($request, $transaction, $operation, $entity, $input, $actorId) {
+                $type = $this->transactionType($entity, self::OPERATIONS[$operation]['code']);
+                $fundId = $input['fund_id'] ?? null;
+                $programId = $input['program_id'] ?? null;
+                $allocationVersionId = null;
+                $fundingSources = null;
+                if ($operation === 'realization') {
+                    [$fundId, $programId, $allocationVersionId, $allocationCategoryId] = $this->realizationDimensions($entity, $input['budget_allocation_version_id']);
+                    $input['category_id'] = $allocationCategoryId;
+                    $fundingSources = $this->realizationFundingSources($entity, $allocationVersionId, $input['funding_sources'] ?? null, $this->amount($input['amount']));
+                }
+                $financialAccount = $this->financialAccount($entity, $input['financial_account_id']);
+                $category = $this->category($entity, $input['category_id'], $type->id, $operation === 'realization' ? $allocationCategoryId : null);
+                $this->fund($entity, $fundId);
+                $this->program($entity, $programId);
+                $amount = $this->amount($input['amount']);
+                $resolved = $this->configurationResolver->resolve([
+                    'accounting_entity_id' => $entity->id,
+                    'transaction_type_id' => $type->id,
+                    'date' => $input['date'],
+                    'financial_account_id' => $financialAccount->id,
+                    'fund_ids' => collect($fundingSources ?? [['fund_id' => $fundId]])->pluck('fund_id')->all(),
                     'category_id' => $category->id,
-                    'counterparty_id' => $counterparty?->id,
-                    'purpose_note' => $funding['note'] ?? null,
-                    'source_reference' => $funding['source_reference'] ?? null,
-                ])->all();
-            $this->lifecycle->replaceDraftSplits($transaction->id, $splits, $actorId);
-            $this->attachUploadIfPresent($request, $entity, $transaction->fresh(), self::OPERATIONS[$operation]['evidence'], $actorId);
+                    'program_id' => $programId,
+                ]);
+                $splitAccountId = $resolved->businessAccountId;
+                $counterparty = match ($operation) {
+                    'receipt' => null,
+                    'realization' => $this->paymentCounterparty($entity, $input['counterparty_id'] ?? null),
+                    default => $this->counterpartyFromInput($entity, $input, $actorId, 'supplier'),
+                };
 
-            return $this->success($request, 'Draft berhasil diperbarui.', route('financial-v2.transactions.show', $transaction), ['transaction_id' => $transaction->id, 'allocation_version_id' => $allocationVersionId]);
+                $this->lifecycle->updateDraft($transaction->id, [
+                    'business_date' => $input['date'],
+                    'accounting_date' => $input['date'],
+                    'gross_amount' => $amount,
+                    'primary_financial_account_id' => $financialAccount->id,
+                    'counterparty_id' => $counterparty?->id,
+                    'category_id' => $category->id,
+                    'description' => $this->description($operation === 'receipt' ? ($input['source'] ?? null) : null, $input['description'] ?? null),
+                ], $actorId);
+                $splits = collect($fundingSources ?? [['fund_id' => $fundId, 'amount' => $amount]])
+                    ->values()
+                    ->map(fn (array $funding): array => [
+                        'account_id' => $splitAccountId,
+                        'split_amount' => $funding['amount'],
+                        'fund_id' => $funding['fund_id'],
+                        'program_id' => $programId,
+                        'category_id' => $category->id,
+                        'counterparty_id' => $counterparty?->id,
+                        'purpose_note' => $funding['note'] ?? null,
+                        'source_reference' => $funding['source_reference'] ?? null,
+                    ])->all();
+                $this->lifecycle->replaceDraftSplits($transaction->id, $splits, $actorId);
+                $this->attachUploadIfPresent($request, $entity, $transaction->fresh(), self::OPERATIONS[$operation]['evidence'], $actorId);
+
+                return $this->success($request, 'Draft berhasil diperbarui.', route('financial-v2.transactions.show', $transaction), ['transaction_id' => $transaction->id, 'allocation_version_id' => $allocationVersionId]);
+            });
         } catch (FinancialDomainException|FinancialPostingException|InvalidArgumentException $exception) {
             return $this->failure($request, $exception);
         }
@@ -1754,6 +1761,7 @@ final class OperationalFinancialController
     /** @return array<string, mixed> */
     private function validatedOperationInput(Request $request, string $operation): array
     {
+        $this->validateUploadErrors($request);
         $rules = [
             'submission_key' => ['required', 'uuid'],
             'date' => ['required', 'date_format:Y-m-d'],
@@ -2281,6 +2289,7 @@ final class OperationalFinancialController
 
     public function uploadAttachment(Request $request, FinancialTransaction $transaction)
     {
+        $this->validateUploadErrors($request);
         $data = $request->validate([
             'entity' => ['required', 'uuid'],
             'attachment' => ['required', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:10240'],
@@ -2538,6 +2547,59 @@ final class OperationalFinancialController
         });
     }
 
+    private function validateUploadErrors(Request $request): void
+    {
+        $errors = [];
+        $uploads = $request->file('attachments', []);
+        $uploads = is_array($uploads) ? $uploads : [];
+        if ($request->file('attachment') instanceof \Illuminate\Http\UploadedFile) {
+            $uploads['single'] = $request->file('attachment');
+        }
+        foreach ($uploads as $index => $upload) {
+            if (! $upload instanceof \Illuminate\Http\UploadedFile || $upload->isValid()) {
+                continue;
+            }
+            $field = $index === 'single' ? 'attachment' : 'attachments.'.$index;
+            $errorCode = $upload->getError();
+            $temporaryDirectory = ini_get('upload_tmp_dir') ?: sys_get_temp_dir();
+            clearstatcache();
+            \Illuminate\Support\Facades\Log::warning('financial_v2.upload_failed', [
+                'field' => $field,
+                'upload_error' => $errorCode,
+                'php_sapi' => PHP_SAPI,
+                'php_ini' => php_ini_loaded_file(),
+                'upload_max_filesize' => ini_get('upload_max_filesize'),
+                'post_max_size' => ini_get('post_max_size'),
+                'max_file_uploads' => ini_get('max_file_uploads'),
+                'content_type' => $request->header('Content-Type'),
+                'content_length' => $request->server('CONTENT_LENGTH'),
+                'upload_tmp_dir' => $temporaryDirectory,
+                'tmp_directory_exists' => is_dir($temporaryDirectory),
+                'tmp_directory_writable' => is_writable($temporaryDirectory),
+                'tmp_free_bytes' => @disk_free_space($temporaryDirectory),
+                'tmp_file_exists' => is_file($upload->getPathname()),
+                'is_uploaded_file' => is_uploaded_file($upload->getPathname()),
+                'storage_writable' => is_writable(storage_path('app')),
+                'storage_free_bytes' => @disk_free_space(storage_path('app')),
+            ]);
+            $errors[$field] = match ($errorCode) {
+                UPLOAD_ERR_OK => 'File sementara lampiran tidak dikenali sebagai upload HTTP yang sah. Silakan unggah ulang; jika berulang, hubungi pengelola hosting.',
+                UPLOAD_ERR_INI_SIZE => 'Lampiran melampaui batas upload PHP server (upload_max_filesize). Hubungi pengelola untuk mengizinkan file hingga 10 MB.',
+                UPLOAD_ERR_FORM_SIZE => 'Ukuran lampiran melampaui batas upload formulir.',
+                UPLOAD_ERR_PARTIAL => 'Lampiran hanya terunggah sebagian. Silakan unggah ulang.',
+                UPLOAD_ERR_NO_FILE => 'File lampiran belum dipilih. Silakan pilih ulang.',
+                UPLOAD_ERR_NO_TMP_DIR => 'Folder sementara upload server tidak tersedia. Hubungi pengelola hosting.',
+                UPLOAD_ERR_CANT_WRITE => 'Server gagal menulis file sementara. Hubungi pengelola untuk memeriksa ruang disk dan izin folder upload.',
+                UPLOAD_ERR_EXTENSION => 'Upload lampiran dihentikan oleh ekstensi PHP server. Hubungi pengelola hosting.',
+                default => 'Lampiran gagal diunggah. Silakan pilih file dan unggah ulang.',
+            };
+            $errors[$field] .= ' (Kode upload PHP: '.$errorCode.'.)';
+        }
+        if ($errors !== []) {
+            throw \Illuminate\Validation\ValidationException::withMessages($errors);
+        }
+    }
+
     /** @return array<string, string> */
     private function journalLabels(Journal $journal): array
     {
@@ -2627,7 +2689,15 @@ final class OperationalFinancialController
             'date' => ':attribute harus berupa tanggal yang valid.',
             'different' => ':attribute harus berbeda.',
             'regex' => ':attribute harus berupa nominal dengan maksimal dua angka desimal.',
-            'attachment.mimes' => 'Bukti hanya dapat berupa JPG, JPEG, PNG, atau PDF.',
+            'attachment.mimes' => 'Bukti hanya dapat berupa JPG, JPEG, PNG, WEBP, atau PDF.',
+            'attachment.file' => 'Bukti harus berupa file yang valid.',
+            'attachment.uploaded' => 'Bukti gagal diunggah. Periksa batas upload dan folder sementara PHP server.',
+            'attachments.array' => 'Daftar lampiran tidak valid.',
+            'attachments.max' => 'Maksimal 10 lampiran dalam satu permintaan.',
+            'attachments.*.file' => 'Lampiran harus berupa file yang valid.',
+            'attachments.*.uploaded' => 'Lampiran gagal diunggah. Periksa batas upload dan folder sementara PHP server.',
+            'attachments.*.mimes' => 'Lampiran hanya dapat berupa JPG, JPEG, PNG, WEBP, atau PDF.',
+            'attachments.*.max' => 'Ukuran setiap lampiran maksimal 10 MB.',
             'attachment.max' => 'Ukuran bukti maksimal 10 MB.',
         ];
     }
