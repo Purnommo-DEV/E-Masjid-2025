@@ -259,7 +259,10 @@ Route::prefix('santunan-ramadhan')->name('santunan-ramadhan.')->group(function (
     Route::post('/start-year', [PendaftaranYatimDhuafaController::class, 'startYear'])->name('start-year');
     Route::post('/daftar-anak-yatim-dhuafa', [PendaftaranYatimDhuafaController::class, 'store'])->name('submit');
     Route::get('{id}/edit', [PendaftaranYatimDhuafaController::class, 'edit'])->name('edit');
+    Route::get('{id}/detail', [PendaftaranYatimDhuafaController::class, 'detail'])->name('detail');
     Route::put('{id}', [PendaftaranYatimDhuafaController::class, 'update'])->name('update');
+    Route::post('/verification', [PendaftaranYatimDhuafaController::class, 'verification'])->name('verification');
+    Route::get('/verification-summary', [PendaftaranYatimDhuafaController::class, 'verificationSummary'])->name('verification-summary');
     Route::delete('/delete/{id}', [PendaftaranYatimDhuafaController::class, 'destroy'])->name('destroy');
 
     Route::get('/scan-duplikat', [PendaftaranYatimDhuafaController::class, 'scanDuplikat'])

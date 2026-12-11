@@ -8,9 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 
 class SantunanParticipationQueryService
 {
-    public function __construct(private readonly SantunanAgeValidationService $ages)
-    {
-    }
+    public function __construct(private readonly SantunanAgeValidationService $ages) {}
 
     public function query(): Builder
     {
@@ -27,6 +25,11 @@ class SantunanParticipationQueryService
 
     public function apply(Builder $query, array $filters, ?SantunanRamadhanAgeSetting $setting = null): Builder
     {
+        if (($filters['verification'] ?? null) === 'verified') {
+            $query->whereNotNull('santunan_participations.verified_at');
+        } elseif (($filters['verification'] ?? null) === 'unverified') {
+            $query->whereNull('santunan_participations.verified_at');
+        }
         $query->forYear((int) $filters['tahun'])
             ->when($filters['sumber_informasi'] ?? null, fn (Builder $q, string $value) => $q->where('santunan_participations.sumber_informasi', $value))
             ->when($filters['kategori'] ?? null, fn (Builder $q, string $value) => $q->where('santunan_participations.kategori', $value))

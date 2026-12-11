@@ -414,11 +414,19 @@ $(document).ready(function () {
         } else {
             tglHidden.val('');
             umurInput.val('');
-            umurSatuan.removeClass('hidden'); // 🔥 tampilkan dropdown
+            umurSatuan.prop('disabled', false).removeClass('hidden');
+            syncManualAgeLimit();
             umurHelper.text('Akan otomatis ter-update jika tanggal lahir diisi');
             umurDetailBadge.addClass('hidden');
+            umurFullDetail.addClass('hidden').text('');
         }
     });
+
+    function syncManualAgeLimit() {
+        const unit = umurSatuan.val();
+        umurInput.attr('max', unit === 'bulan' ? 167 : (unit === 'hari' ? 5000 : 13));
+    }
+    umurSatuan.off('change.santunanAgeUnit').on('change.santunanAgeUnit', syncManualAgeLimit);
 
     // Fungsi hitung umur detail + badge (tahun + bulan + hari)
     function hitungUmurDetail() {
@@ -530,7 +538,8 @@ $(document).ready(function () {
 
         // Case: tanggal lahir TIDAK ada → manual input
         if (!tanggalAda && val !== '') {
-            umurSatuan.removeClass('hidden');
+            umurSatuan.prop('disabled', false).removeClass('hidden');
+            syncManualAgeLimit();
             umurHelper
                 .text('Umur diisi manual, silakan pilih satuan')
                 .removeClass('text-red-600')
@@ -566,12 +575,15 @@ $(document).ready(function () {
             umurSatuan
                 .prop('disabled', false)
                 .addClass('hidden');
+            syncManualAgeLimit();
         }, 100);
     });
 
     // Submit AJAX (sama seperti sebelumnya)
+    let registrationSubmitting = false;
     $('#form-pendaftaran').on('submit', function(e) {
         e.preventDefault();
+        if (registrationSubmitting) return;
 
         const $btn = $('#btn-submit');
         const originalText = $btn.text();
@@ -598,6 +610,7 @@ $(document).ready(function () {
             return;
         }
 
+        registrationSubmitting = true;
         $btn.prop('disabled', true)
             .html('<span class="loading loading-spinner loading-md mr-2"></span> Mengirim...')
             .addClass('opacity-80 cursor-not-allowed');
@@ -638,6 +651,7 @@ $(document).ready(function () {
                 });
             },
             complete: function() {
+                registrationSubmitting = false;
                 $btn.prop('disabled', false)
                     .text(originalText)
                     .removeClass('opacity-80 cursor-not-allowed');

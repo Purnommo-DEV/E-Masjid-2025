@@ -12,13 +12,21 @@ class SantunanParticipation extends Model
 
     protected $guarded = ['id'];
 
+    protected $hidden = ['verified_by', 'verified_at'];
+
     protected $casts = [
         'tahun_program' => 'integer',
+        'verified_at' => 'datetime',
     ];
 
     public function person(): BelongsTo
     {
         return $this->belongsTo(SantunanPerson::class, 'person_id');
+    }
+
+    public function verifiedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'verified_by');
     }
 
     public function legacyRegistration(): BelongsTo

@@ -12,7 +12,7 @@
 @section('og_type','article')
 
 @section('content')
-    <div class="min-h-screen bg-gradient-to-br from-slate-50 to-white py-12 px-4 sm:px-6 lg:px-8">
+    <div id="santunanPage" class="min-h-screen bg-gradient-to-br from-slate-50 to-white py-6 px-4 sm:px-6 lg:px-8">
         <div class="max-w-9xl mx-auto">
             <div id="pageYearActionsHeader" class="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
@@ -184,6 +184,14 @@
                     </div>
                 </div>
 
+                <div class="form-control mt-5">
+                    <label for="filterVerification" class="label pb-1"><span class="label-text font-semibold text-slate-800">Verifikasi Data</span></label>
+                    <select id="filterVerification" class="w-full px-4 py-3.5 rounded-xl border-2 border-slate-300 bg-white text-slate-900">
+                        <option value="">Semua Status</option>
+                        <option value="verified">Terverifikasi</option>
+                        <option value="unverified">Belum Terverifikasi</option>
+                    </select>
+                </div>
                 <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_auto] gap-5 items-end mt-5">
                     <div class="form-control">
                         <label class="label pb-1" for="globalSearch"><span class="label-text font-semibold text-slate-800">Cari Nama Penerima</span></label>
@@ -200,6 +208,25 @@
                 </div>
             </div>
 
+            <div id="verificationSummary" class="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-3" aria-live="polite">
+                <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><p>Total Data</p><strong id="verificationTotal" class="text-2xl">—</strong></div>
+                <div class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm"><p>Terverifikasi</p><strong id="verificationVerified" class="text-2xl text-emerald-700">—</strong></div>
+                <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><p>Belum Terverifikasi</p><strong id="verificationUnverified" class="text-2xl">—</strong></div>
+            </div>
+                <div id="verificationToolbar" class="mb-6 rounded-xl border border-slate-200 bg-white shadow-sm">
+                    <strong id="verificationSelectedCount" aria-live="polite">0 data dipilih</strong>
+                    <div class="verification-toolbar-actions">
+                        <button type="button" id="verifySelected" class="verification-toolbar-button" disabled>
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m9 12 2 2 4-4M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6z"/></svg>
+                            Verifikasi Data
+                        </button>
+                        <button type="button" id="cancelVerificationSelected" class="verification-toolbar-button" disabled>
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m9 9 6 6m0-6-6 6M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6z"/></svg>
+                            Batalkan Verifikasi
+                        </button>
+                    </div>
+                    <span class="verification-toolbar-hint">Hanya halaman aktif · Maksimal 100 data per aksi</span>
+                </div>
             <div id="excelCardsGrid" class="mb-10 grid grid-cols-1 items-stretch gap-6 lg:grid-cols-2">
 
                 <!-- =======================================
@@ -295,6 +322,7 @@
                         <input type="hidden" name="rw" id="exportRw">
                         <input type="hidden" name="search" id="exportSearch">
                         <input type="hidden" name="status_usia" id="exportStatusUsia">
+                        <input type="hidden" name="verification" id="exportVerification">
 
                         <fieldset class="space-y-2">
                             <legend class="mb-1 text-sm font-semibold text-slate-700">Mode Export</legend>
@@ -303,7 +331,7 @@
                                     class="mt-1 h-4 w-4 border-slate-300 text-indigo-600 focus:ring-indigo-500">
                                 <span>
                                     <span class="block font-semibold text-slate-800">Export Sumber Terpilih</span>
-                                    <span class="block text-sm text-slate-500">Satu sumber ke dua sheet kategori.</span>
+                                    <span class="block text-sm text-slate-500">Satu sumber ke sheet PENERIMA.</span>
                                 </span>
                             </label>
                             <label class="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 p-3">
@@ -313,6 +341,10 @@
                                     <span class="block font-semibold text-slate-800">Export Semuanya</span>
                                     <span class="block text-sm text-slate-500">Setiap sumber informasi dibuat menjadi satu sheet.</span>
                                 </span>
+                            </label>
+                            <label class="flex cursor-pointer items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+                                <input id="exportModeVerified" type="radio" name="export_mode" value="verified" class="mt-1 h-4 w-4">
+                                <span><span class="block font-semibold text-slate-800">Peserta Terverifikasi</span><span class="block text-sm text-slate-500">Seluruh hasil filter tahun, RT/RW, dan pencarian aktif.</span></span>
                             </label>
                         </fieldset>
 
@@ -331,7 +363,7 @@
 
                         <div class="space-y-1">
                             <p id="exportHelper" class="text-xs leading-relaxed text-slate-500">
-                                Export satu sumber ke dua sheet kategori.
+                                Export satu sumber ke sheet PENERIMA.
                             </p>
                             <p id="exportValidation" class="text-xs font-semibold text-red-600" role="alert">
                                 Silakan pilih sumber informasi terlebih dahulu.
@@ -510,7 +542,7 @@
     </div>
     
     <!-- Modal Detail (Read-Only) -->
-    <dialog id="detailModal" class="modal">
+    <dialog id="detailModal" class="modal santunan-modal">
         <div class="modal-box max-w-4xl max-h-[90vh] overflow-y-auto text-slate-800">
             <div class="modal-header flex items-center justify-between">
                 <h3 class="text-xl font-bold text-slate-900">Detail Data Anak</h3>
@@ -550,8 +582,8 @@
         </form>
     </dialog>
 
-    <!-- Modal Edit (Guest bisa edit semua field) -->
-    <dialog id="editModal" class="modal">
+    <!-- Modal edit penerima, mengikuti akses halaman existing. -->
+    <dialog id="editModal" class="modal santunan-modal">
         <div class="modal-box max-w-4xl">
             <form id="editForm">
                 @csrf
@@ -565,6 +597,7 @@
                 </div>
 
                 <div class="modal-body space-y-7">
+                    <p id="editVerificationWarning" class="rounded-xl bg-amber-50 p-3 text-sm text-amber-900 hidden"></p>
 
                     <!-- Sumber Informasi -->
                     <div class="form-control">
@@ -783,8 +816,9 @@
                         </div>
                     </div>
 
-                    <!-- Submit -->
-                    <div class="pt-8 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                </div>
+                    <!-- Aksi tetap terlihat saat isi form digulir. -->
+                    <div class="modal-footer flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                         <button type="submit" id="btn-submit-edit"
                             class="px-10 py-4 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-bold rounded-full shadow-lg hover:shadow-xl transition transform hover:-translate-y-1 text-base w-full sm:w-auto flex items-center justify-center gap-2">
 
@@ -810,12 +844,11 @@
                             Batal
                         </button>
                     </div>
-                </div>
             </form>
         </div>
     </dialog>
 
-    <dialog id="startYearModal" class="modal" aria-labelledby="startYearModalTitle">
+    <dialog id="startYearModal" class="modal santunan-modal" aria-labelledby="startYearModalTitle">
         <div class="modal-box max-h-[90vh] w-[calc(100%-2rem)] max-w-4xl overflow-y-auto p-5 text-slate-800 sm:w-full sm:p-7">
             <div class="flex items-start justify-between gap-4">
                 <div>
@@ -864,7 +897,7 @@
         <form method="dialog" class="modal-backdrop"><button>close</button></form>
     </dialog>
 
-    <dialog id="ageStatisticsModal" class="modal" aria-labelledby="ageStatisticsModalTitle">
+    <dialog id="ageStatisticsModal" class="modal santunan-modal" aria-labelledby="ageStatisticsModalTitle">
         <div class="modal-box flex max-h-[90vh] w-[calc(100%-1rem)] max-w-7xl flex-col overflow-hidden p-0 text-slate-800 sm:w-full">
             <div class="flex items-start justify-between gap-4 border-b border-slate-200 p-5">
                 <div>
@@ -892,7 +925,7 @@
         <form method="dialog" class="modal-backdrop"><button>close</button></form>
     </dialog>
 
-    <dialog id="sourceInformationModal" class="modal" aria-labelledby="sourceInformationModalTitle">
+    <dialog id="sourceInformationModal" class="modal santunan-modal" aria-labelledby="sourceInformationModalTitle">
         <div class="modal-box flex max-h-[90vh] w-[calc(100%-1rem)] max-w-5xl flex-col overflow-hidden p-0 text-slate-800 sm:w-full">
             <div class="flex items-start justify-between gap-4 border-b border-slate-200 p-5">
                 <div>
@@ -940,11 +973,99 @@
     let groupedDirty = true;
     let groupedLoaded = false;
     let lastSelectedSatuan = '';
+    const selectedParticipations = new Set();
+    let verificationBusy = false;
+    let verificationSummaryRequest = null;
+    let verificationSummarySequence = 0;
+
+    function verificationBadge(verified) {
+        return `<span class="inline-block rounded-full px-2 py-1 text-xs font-bold ${verified ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}">${verified ? 'Terverifikasi' : 'Belum Terverifikasi'}</span>`;
+    }
+    function selectionCheckbox(id) {
+        return `<input type="checkbox" class="verification-row" data-id="${Number(id)}" aria-label="Pilih data ${Number(id)}">`;
+    }
+    function verificationAction(row) {
+        const label = row.is_verified ? 'Batalkan Verifikasi' : 'Verifikasi Data';
+        return `<button type="button" class="santunan-action ${row.is_verified ? 'santunan-action-cancel' : 'santunan-action-verify'}" aria-label="${label}" title="${label}" onclick="changeVerification([${Number(row.id)}], ${!row.is_verified})">${recipientActionIcon(row.is_verified ? 'cancel' : 'verify')}${row.is_verified ? 'Batalkan' : 'Verifikasi'}</button>`;
+    }
+    function recipientActionIcon(kind) {
+        const paths = {
+            edit: 'm16 4 4 4M4 20l4-1L20 7a2 2 0 0 0-4-4L4 15z',
+            verify: 'm8 12 3 3 5-6M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6z',
+            cancel: 'm9 9 6 6m0-6-6 6M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6z',
+            delete: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',
+            detail: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12m10-3a3 3 0 1 0 0 6 3 3 0 0 0 0-6',
+        };
+        return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="${paths[kind]}"></path></svg>`;
+    }
+    function syncVerificationSelection() {
+        $('.verification-row').each(function () { this.checked = selectedParticipations.has(Number(this.dataset.id)); });
+        $('#verificationSelectedCount').text(`${selectedParticipations.size} data dipilih`);
+        $('#verifySelected, #cancelVerificationSelected').prop('disabled', verificationBusy || !selectedParticipations.size);
+        const ids = table ? table.rows({ page: 'current' }).data().toArray().map(row => Number(row.id)) : [];
+        const count = ids.filter(id => selectedParticipations.has(id)).length;
+        $('#verificationSelectAll').prop('checked', ids.length > 0 && count === ids.length).prop('indeterminate', count > 0 && count < ids.length);
+    }
+    function clearVerificationSelection() {
+        selectedParticipations.clear();
+        // drawCallback can run before DataTable's initial assignment.
+        $('.verification-row, #verificationSelectAll').prop('checked', false).prop('indeterminate', false);
+        $('#verificationSelectedCount').text('0 data dipilih');
+        $('#verifySelected, #cancelVerificationSelected').prop('disabled', true);
+    }
+    $(document).on('change.santunanVerification', '.verification-row', function () {
+        const id = Number(this.dataset.id);
+        if (this.checked && selectedParticipations.size >= 100 && !selectedParticipations.has(id)) {
+            this.checked = false;
+            Swal.fire('Pilihan penuh', 'Maksimal 100 data per aksi.', 'info');
+            return;
+        }
+        this.checked ? selectedParticipations.add(id) : selectedParticipations.delete(id);
+        syncVerificationSelection();
+    });
+    $(document).on('change.santunanVerification', '#verificationSelectAll', function () {
+        selectedParticipations.clear();
+        if (this.checked) table.rows({ page: 'current' }).data().toArray().forEach(row => selectedParticipations.add(Number(row.id)));
+        syncVerificationSelection();
+    });
+    $('#verifySelected').on('click', () => changeVerification([...selectedParticipations], true));
+    $('#cancelVerificationSelected').on('click', () => changeVerification([...selectedParticipations], false));
+    async function changeVerification(ids, verified) {
+        if (verificationBusy || !ids.length) return;
+        verificationBusy = true;
+        syncVerificationSelection();
+        const year = Number($('#filterTahun').val());
+        try {
+            const confirmation = await Swal.fire({ title: verified ? 'Verifikasi Data?' : 'Batalkan Verifikasi?', text: `${ids.length} data tahun ${year} akan diproses.`, icon: 'question', showCancelButton: true, confirmButtonText: 'Ya, lanjutkan', cancelButtonText: 'Batal' });
+            if (!confirmation.isConfirmed) return;
+            const response = await $.ajax({ url: '{{ route("santunan-ramadhan.verification") }}', method: 'POST', headers: { 'X-CSRF-TOKEN': '{{ csrf_token() }}' }, data: { ids, tahun_program: year, verified: verified ? 1 : 0 } });
+            refreshDataViews(true);
+            Swal.fire('Sukses', response.message, 'success');
+        } catch (xhr) {
+            Swal.fire('Gagal', Object.values(xhr.responseJSON?.errors || {}).flat().join('\n') || xhr.responseJSON?.message || 'Verifikasi gagal disimpan.', 'error');
+        } finally {
+            verificationBusy = false;
+            syncVerificationSelection();
+        }
+    }
+    function loadVerificationSummary() {
+        const sequence = ++verificationSummarySequence;
+        verificationSummaryRequest?.abort();
+        verificationSummaryRequest = $.get('{{ route("santunan-ramadhan.verification-summary") }}', currentFilterData())
+            .done(function (data) {
+                if (sequence !== verificationSummarySequence) return;
+                $('#verificationTotal').text(data.total);
+                $('#verificationVerified').text(data.verified);
+                $('#verificationUnverified').text(data.unverified);
+            }).fail(function (xhr, status) {
+                if (status !== 'abort' && sequence === verificationSummarySequence) $('#verificationTotal, #verificationVerified, #verificationUnverified').text('Gagal dimuat');
+            });
+    }
 
     function syncExportMode() {
         const mode = $('input[name="export_mode"]:checked').val();
         const source = $('#filterSumberExport').val();
-        const exportAll = mode === 'all';
+        const exportAll = mode === 'all' || mode === 'verified';
 
         $('#filterSumberExport')
             .prop('disabled', exportAll)
@@ -952,12 +1073,26 @@
         $('#exportSourceField').toggleClass('opacity-50', exportAll);
         $('#btnExportBySumber').prop('disabled', !exportAll && !source);
         $('#exportValidation').toggleClass('hidden', exportAll || Boolean(source));
-        $('#exportHelper').text(exportAll
+        $('#exportHelper').text(mode === 'verified'
+            ? 'Export seluruh peserta terverifikasi sesuai filter aktif, termasuk hasil di halaman lain.'
+            : exportAll
             ? 'Export seluruh sumber informasi. Setiap sumber dibuat menjadi satu sheet.'
-            : 'Export satu sumber ke dua sheet kategori.');
+            : 'Export satu sumber ke sheet PENERIMA.');
     }
 
     $('input[name="export_mode"], #filterSumberExport').on('change', syncExportMode);
+    $('input[name="export_mode"]').on('change.santunanVerifiedExport', function () {
+        if (this.value === 'verified') {
+            $('#filterVerification').val('verified').trigger('change');
+            refreshDataViews();
+        }
+    });
+    $('#filterVerification').on('change.santunanVerifiedExport', function () {
+        if (this.value !== 'verified' && $('#exportModeVerified').prop('checked')) {
+            $('#exportModeAll').prop('checked', true);
+            syncExportMode();
+        }
+    });
     syncExportMode();
 
     $('#formExportSantunan').on('submit', function (event) {
@@ -969,8 +1104,9 @@
         $('#exportRw').val($('#filterRw').val() || '');
         $('#exportSearch').val($('#globalSearch').val().trim());
         $('#exportStatusUsia').val($('#filterStatusUsia').val() || '');
+        $('#exportVerification').val(mode === 'verified' ? 'verified' : ($('#filterVerification').val() || ''));
 
-        if (mode !== 'all' && !source) {
+        if (mode === 'selected' && !source) {
             event.preventDefault();
             $('#exportValidation').removeClass('hidden');
             Swal.fire({
@@ -1074,6 +1210,7 @@
             rw: $('#filterRw').val() || null,
             rt: $('#filterRt').val() || null,
             status_usia: $('#filterStatusUsia').val() || null,
+            verification: $('#filterVerification').val() || null,
             search: $('#globalSearch').val().trim() || null
         };
     }
@@ -1084,13 +1221,13 @@
             { data: 'sumber_informasi', defaultContent: '-' },
             { data: 'nama_rt', defaultContent: '-' },
             { data: 'no_wa', defaultContent: '-' },
-            { data: 'kategori_display', defaultContent: '-' },
-            { data: 'nama_lengkap', defaultContent: '-' },
+            { data: 'kategori_display', name: 'santunan_participations.kategori', defaultContent: '-' },
+            { data: 'nama_lengkap', name: 'santunan_persons.nama_lengkap', responsivePriority: 1, defaultContent: '-' },
             { data: 'nama_panggilan', defaultContent: '-' },
-            { data: 'jenis_kelamin_display', defaultContent: '-' },
-            { data: 'tanggal_lahir_formatted', defaultContent: '-' },
-            { data: 'umur_display', defaultContent: '-' },
-            { data: 'status_usia_display', defaultContent: '-' },
+            { data: 'jenis_kelamin_display', name: 'santunan_persons.jenis_kelamin', defaultContent: '-' },
+            { data: 'tanggal_lahir_formatted', name: 'santunan_persons.tanggal_lahir', defaultContent: '-' },
+            { data: 'umur_display', orderable: false, defaultContent: '-' },
+            { data: 'status_usia_display', orderable: false, defaultContent: '-' },
             { data: 'nama_orang_tua', defaultContent: '-' },
             { data: 'pekerjaan_orang_tua', defaultContent: '-' },
             { data: 'alamat', defaultContent: '-' },
@@ -1101,19 +1238,24 @@
                 orderable: false,
                 searchable: false,
                 className: 'text-center',
+                responsivePriority: 3,
                 render: function (data, type, row) {
                     const safeId = JSON.stringify(row?.id ?? 0);
 
                     return `
-                        <div class="flex justify-center gap-2">
-                            <button class="btn btn-sm bg-amber-500 hover:bg-amber-600 text-white px-3 py-1 rounded-lg"
-                                    onclick="openEditModal(${safeId})">Edit</button>
-                            <button class="btn btn-sm bg-red-500 hover:bg-red-600 text-white px-3 py-1 rounded-lg"
-                                    onclick="hapusData(${safeId})">Hapus</button>
+                        <div class="santunan-actions">
+                            <button type="button" class="santunan-action santunan-action-edit"
+                                    onclick="openEditModal(${safeId})">${recipientActionIcon('edit')}Edit</button>
+                            ${verificationAction(row)}
+                            <button type="button" class="santunan-action santunan-action-delete"
+                                    onclick="hapusData(${safeId})">${recipientActionIcon('delete')}Hapus</button>
                         </div>`;
                 }
             }
         ];
+
+        columns.splice(1, 0, { data: 'is_verified', orderable: false, searchable: false, responsivePriority: 2, render: value => verificationBadge(value) });
+        columns.unshift({ data: 'id', orderable: false, searchable: false, className: 'all', render: id => selectionCheckbox(id) });
 
         if (mode === 'responsive') {
             columns.unshift({ data: null, defaultContent: '', className: 'control', orderable: false, searchable: false });
@@ -1123,19 +1265,26 @@
     }
 
     function initTable(mode = 'responsive') {
+        clearVerificationSelection();
         if (table && tableMode === mode) {
             return;
         }
 
         if (table) {
             table.destroy();
+            table = null;
+            // Full-scroll mode creates sizing headers. Rebuild the table before
+            // changing its column count for responsive mode.
+            $('#tabelYatimDhuafa').empty().append('<thead></thead><tbody></tbody>');
         }
 
         const controlHeading = mode === 'responsive' ? '<th></th>' : '';
         $('#tabelYatimDhuafa thead').html(`
             <tr>
                 ${controlHeading}
+                <th><input type="checkbox" id="verificationSelectAll" aria-label="Pilih semua data halaman aktif"></th>
                 <th>No</th>
+                <th>Verifikasi Data</th>
                 <th>Sumber Informasi</th>
                 <th>Ketua RT</th>
                 <th>No WA</th>
@@ -1158,7 +1307,7 @@
         table = $('#tabelYatimDhuafa').DataTable({
             processing: true,
             serverSide: true,
-            order: [mode === 'responsive' ? 1 : 0, 'asc'],
+            order: [mode === 'responsive' ? 8 : 7, 'asc'],
             paging: true,
             searching: false,
             dom: 'lrtip',
@@ -1177,6 +1326,7 @@
                 }
             },
             columns: tableColumns(mode),
+            drawCallback: function () { clearVerificationSelection(); },
             createdRow: function (row, data) {
                 if (['dhuafa', 'yatim_dhuafa'].includes(data.kategori) && data.status_usia === 'melebihi_batas_umur') {
                     $(row).addClass('age-over-limit-row');
@@ -1234,6 +1384,8 @@
             return `
                 <tr data-recipient-id="${id}" class="border-b border-slate-100 last:border-0 ${['dhuafa', 'yatim_dhuafa'].includes(recipient.kategori) && recipient.status_usia?.status === 'melebihi_batas_umur' ? 'age-over-limit-row' : ''}">
                     <td data-label="No">${index + 1}</td>
+                    <td data-label="Pilih">${selectionCheckbox(id)}</td>
+                    <td data-label="Verifikasi Data">${verificationBadge(recipient.is_verified)}</td>
                     <td data-label="Nama Anak" class="font-semibold text-slate-900">${escapeHtml(displayValue(recipient.nama_lengkap))}</td>
                     <td data-label="JK">${gender}</td>
                     <td data-label="Tanggal Lahir">${escapeHtml(displayValue(recipient.tanggal_lahir))}</td>
@@ -1242,10 +1394,11 @@
                     <td data-label="Orang Tua / Wali">${escapeHtml(displayValue(recipient.nama_orang_tua))}</td>
                     <td data-label="Alamat">${escapeHtml(displayValue(recipient.alamat))}</td>
                     <td data-label="Aksi">
-                        <div class="flex flex-wrap gap-2 md:justify-center">
-                            <button type="button" class="grouped-action bg-emerald-600 hover:bg-emerald-700" onclick="openDetailModal(${id})">Detail</button>
-                            <button type="button" class="grouped-action bg-amber-500 hover:bg-amber-600" onclick="openEditModal(${id})">Edit</button>
-                            <button type="button" class="grouped-action bg-red-500 hover:bg-red-600" onclick="hapusData(${id})">Hapus</button>
+                        <div class="santunan-actions">
+                            <button type="button" class="santunan-action santunan-action-detail" onclick="openDetailModal(${id})">${recipientActionIcon('detail')}Detail</button>
+                            <button type="button" class="santunan-action santunan-action-edit" onclick="openEditModal(${id})">${recipientActionIcon('edit')}Edit</button>
+                            ${verificationAction(recipient)}
+                            <button type="button" class="santunan-action santunan-action-delete" onclick="hapusData(${id})">${recipientActionIcon('delete')}Hapus</button>
                         </div>
                     </td>
                 </tr>`;
@@ -1256,7 +1409,7 @@
                 <table class="grouped-recipient-table">
                     <thead>
                         <tr>
-                            <th>No</th><th>Nama Anak</th><th>JK</th><th>Tanggal Lahir</th>
+                            <th>No</th><th>Pilih</th><th>Verifikasi Data</th><th>Nama Anak</th><th>JK</th><th>Tanggal Lahir</th>
                             <th>Umur</th><th>Status Usia</th><th>Orang Tua / Wali</th><th>Alamat</th><th>Aksi</th>
                         </tr>
                     </thead>
@@ -1326,6 +1479,7 @@
     }
 
     function loadGroupedData() {
+        clearVerificationSelection();
         groupedRequest?.abort();
         $('#groupedLoading').removeClass('hidden');
         $('#groupedResults, #groupedEmpty, #groupedError').addClass('hidden');
@@ -1379,6 +1533,7 @@
     }
 
     function setDataView(view) {
+        clearVerificationSelection();
         if (view === activeDataView) return;
 
         activeDataView = view;
@@ -1404,11 +1559,16 @@
         }
     }
 
-    function refreshDataViews() {
+    function refreshDataViews(preservePage = false) {
+        clearVerificationSelection();
+        loadVerificationSummary();
         loadAgeSummary(Number($('#filterTahun').val()));
         if (activeDataView === 'table') {
             groupedDirty = true;
-            table.ajax.reload();
+            table.ajax.reload(function () {
+                const page = table.page.info();
+                if (page.recordsDisplay > 0 && page.start >= page.recordsDisplay) table.page('last').draw('page');
+            }, preservePage !== true);
             tableDirty = false;
             return;
         }
@@ -1434,7 +1594,8 @@
     });
     $('#btnApplyFilter').on('click', refreshDataViews);
 
-    $('#filterSumber, #filterKategori, #filterRw, #filterRt, #filterStatusUsia').on('change', function () {
+    $('#filterSumber, #filterKategori, #filterRw, #filterRt, #filterStatusUsia, #filterVerification').on('change', function () {
+        clearVerificationSelection();
         tableDirty = true;
         groupedDirty = true;
     });
@@ -1481,6 +1642,7 @@
     });
 
     $('#filterTahun').on('change', function () {
+        clearVerificationSelection();
         const year = Number($(this).val());
         const url = new URL(window.location.href);
         url.searchParams.set('tahun', year);
@@ -1507,6 +1669,7 @@
     });
 
     $('#globalSearch').on('input', function () {
+        clearVerificationSelection();
         tableDirty = true;
         groupedDirty = true;
         clearTimeout(searchTimer);
@@ -1523,6 +1686,7 @@
 
     initTable('responsive');
     loadAgeSummary({{ $selectedYear }});
+    loadVerificationSummary();
 
     function syncAgeReferenceDate(value) {
         const dateValue = String(value || '').slice(0, 10);
@@ -1812,6 +1976,7 @@
     }
 
     $('#btnResetFilter').on('click', function () {
+        $('#filterVerification').val('').trigger('change');
         $('#filterSumber').val('');
         $('#filterKategori').val('');
         $('#filterStatusUsia').val('');
@@ -1956,14 +2121,14 @@
         modal.showModal();
 
         $.ajax({
-            url: '{{ route("santunan-ramadhan.edit", ":id") }}'.replace(':id', id),
+            url: '{{ route("santunan-ramadhan.detail", ":id") }}'.replace(':id', id),
             method: 'GET',
             success: function (row) {
                 const tanggalLahir = row.tanggal_lahir ? formatDateIdFromApi(row.tanggal_lahir) : '-';
 
                 const kategori = row.kategori === 'yatim_dhuafa' ? 'YATIM YANG DHUAFA' : 'DHUAFA';
                 const jenisKelamin = row.jenis_kelamin === 'L' ? 'Laki-laki' : 'Perempuan';
-                const umur = row.umur && row.umur_satuan ? `${row.umur} ${row.umur_satuan}` : 'Belum diisi';
+                const umur = row.umur !== null && row.umur !== undefined && row.umur_satuan ? `${row.umur} ${row.umur_satuan}` : 'Belum diisi';
 
                 $('#detailNama').text(detailValue(row.nama_lengkap));
                 $('#detailPanggilan').text(detailValue(row.nama_panggilan));
@@ -1994,11 +2159,44 @@
         });
     }
 
+    let editRequest = null;
+    let editSequence = 0;
+    let editSubmitting = false;
+    function resetEditModal() {
+        $('#editForm')[0].reset();
+        $('#editId, #editYear, #editTanggalLahirHidden, #editTanggalLahirText, #editUmur').val('');
+        $('#editUmur').prop('readonly', false);
+        $('#editUmurSatuan').val('').removeClass('hidden');
+        $('#editUmurDetailBadge').addClass('hidden').removeClass('badge-error badge-success');
+        $('#editUmurHelper').text('Isi tanggal lahir atau umur manual').removeClass('text-red-600 text-amber-700');
+        $('#btn-submit-edit').prop('disabled', false).removeClass('opacity-75 cursor-not-allowed');
+        $('#editModal button[type="button"]').prop('disabled', false);
+        $('#btn-edit-spinner').addClass('hidden');
+        $('#btn-edit-text').text('Simpan Perubahan');
+        lastSelectedSatuan = '';
+        $('#editVerificationWarning').addClass('hidden').text('');
+    }
+    document.getElementById('editModal').addEventListener('close', function () {
+        ++editSequence;
+        editRequest?.abort();
+        if (!editSubmitting) resetEditModal();
+    });
+    document.getElementById('editModal').addEventListener('cancel', function (event) {
+        if (editSubmitting) event.preventDefault();
+    });
     function openEditModal(id) {
-        $.ajax({
+        if (editSubmitting) return;
+        const sequence = ++editSequence;
+        editRequest?.abort();
+        resetEditModal();
+        editRequest = $.ajax({
             url: '{{ route("santunan-ramadhan.edit", ":id") }}'.replace(':id', id),
             method: 'GET',
             success: function(row) {
+                if (sequence !== editSequence) return;
+                if (row.verified_years?.length) {
+                    $('#editVerificationWarning').removeClass('hidden').text('Perubahan nama lengkap, tanggal lahir, atau jenis kelamin akan membatalkan verifikasi di seluruh periode terkait: ' + row.verified_years.join(', ') + '. Perubahan material tahunan membatalkan verifikasi tahun ini.');
+                }
                 $('#editId').val(row.id);
                 $('#editYear').val(row.tahun_program);
                 $('#editNamaLengkap').val(row.nama_lengkap || '');
@@ -2018,10 +2216,11 @@
                 // Tanggal lahir
                 const tglDisplay = row.tanggal_lahir ? formatDateIdFromApi(row.tanggal_lahir) : '';
                 $('#editTanggalLahirText').val(tglDisplay);
-                $('#editTanggalLahirHidden').val(row.tanggal_lahir || '');
+                $('#editTanggalLahirHidden').val(row.tanggal_lahir ? String(row.tanggal_lahir).slice(0, 10) : '');
 
                 // Simpan nilai satuan dari DB
                 lastSelectedSatuan = row.umur_satuan || '';
+                $('#editUmurSatuan').val(lastSelectedSatuan);
 
                 // Aktifkan logic
                 setupUmurEdit();
@@ -2035,7 +2234,7 @@
                     if (lastSelectedSatuan) {
                         $('#editUmurSatuan').val(lastSelectedSatuan);
                     }
-                    $('#editUmur').val(row.umur || '').prop('readonly', false);
+                    $('#editUmur').val(row.umur ?? '').prop('readonly', false);
                     $('#editUmurHelper').text('Tanggal lahir kosong → isi umur manual + pilih satuan')
                                        .addClass('text-amber-700');
                     $('#editUmurDetailBadge').addClass('hidden');  // <--- Koreksi utama: badge hidden saat load & tgl kosong
@@ -2044,6 +2243,7 @@
                 document.getElementById('editModal').showModal();
             },
             error: function(xhr) {
+                if (sequence !== editSequence || xhr.statusText === 'abort') return;
                 Swal.fire('Error', xhr.responseJSON?.message || 'Gagal memuat data', 'error');
             }
         });
@@ -2052,12 +2252,15 @@
     // Submit form edit
     $('#editForm').on('submit', function (e) {
         e.preventDefault();
+        if (editSubmitting) return;
+        editSubmitting = true;
         const id = $('#editId').val();
         const $btn = $('#btn-submit-edit');
         const $spinner = $('#btn-edit-spinner');
         const $text = $('#btn-edit-text');
 
         $btn.prop('disabled', true).addClass('opacity-75 cursor-not-allowed');
+        $('#editModal button[type="button"]').prop('disabled', true);
         $spinner.removeClass('hidden');
         $text.text('Menyimpan...');
 
@@ -2067,13 +2270,16 @@
             data: $(this).serialize(),
             success: function (res) {
                 document.getElementById('editModal').close();
-                refreshDataViews();
+                refreshDataViews(true);
                 Swal.fire('Sukses', res.message || 'Data berhasil diperbarui', 'success');
             },
             error: function (xhr) {
-                Swal.fire('Gagal', xhr.responseJSON?.message || 'Terjadi kesalahan', 'error');
+                const errors = Object.values(xhr.responseJSON?.errors || {}).flat().join('\n');
+                Swal.fire({ target: document.getElementById('editModal'), title: 'Gagal', text: errors || xhr.responseJSON?.message || 'Terjadi kesalahan', icon: 'error' });
             },
             complete: function () {
+                editSubmitting = false;
+                $('#editModal button[type="button"]').prop('disabled', false);
                 $btn.prop('disabled', false).removeClass('opacity-75 cursor-not-allowed');
                 $spinner.addClass('hidden');
                 $text.text('Simpan Perubahan');
@@ -2860,6 +3066,89 @@
     nav details .menu a:hover {
         background-color: rgba(16, 185, 129, 0.15) !important;
         color: #ecfdf5 !important;
+    }
+    /* Compact layout scoped to this page; no browser zoom or scale. */
+    #santunanPage { font-size: .875rem; line-height: 1.45; }
+    #santunanPage .mb-10 { margin-bottom: 1.25rem; }
+    #santunanPage .mb-6 { margin-bottom: 1rem; }
+    #santunanPage .gap-6 { gap: 1rem; }
+    #santunanPage h1 { font-size: 1.5rem; }
+    #santunanPage h2, #santunanPage h3 { font-size: 1.125rem; }
+    #santunanPage #filterDataCard { padding: 1rem 1.25rem; }
+    #santunanPage #filterDataCard .mt-5 { margin-top: .75rem; }
+    #santunanPage #filterDataCard .label { padding-top: .25rem; font-size: .8125rem; }
+    #santunanPage #filterDataCard select,
+    #santunanPage #filterDataCard input[type="search"] { min-height: 2.375rem; height: 2.375rem; padding-top: .375rem; padding-bottom: .375rem; font-size: .875rem; border-width: 1px; }
+    #santunanPage #filterDataCard select { padding-left: .75rem; }
+    #santunanPage #btnApplyFilter, #santunanPage #btnResetFilter,
+    #santunanPage #btnYearActions { min-height: 2.375rem; padding: .5rem 1rem; font-size: .8125rem; }
+    #santunanPage .age-stat-card { padding: .75rem; }
+    #santunanPage section[aria-labelledby="ageValidationHeading"] { padding: 1.25rem; margin-bottom: 1.5rem; }
+    #santunanPage section[aria-labelledby="ageValidationHeading"] > .mt-6 { margin-top: 1rem; }
+    #santunanPage .age-stat-card strong { font-size: 1.25rem; line-height: 1.3; }
+    #santunanPage #verificationSummary > div { padding: .75rem 1rem; }
+    #santunanPage #verificationSummary strong { font-size: 1.25rem; }
+    #santunanPage #excelCardsGrid > div { padding: 1rem; }
+    #santunanPage #excelCardsGrid input:not([type="radio"]):not([type="hidden"]),
+    #santunanPage #excelCardsGrid select { min-height: 2.375rem; padding-top: .375rem; padding-bottom: .375rem; font-size: .875rem; }
+    #santunanPage #excelCardsGrid button[type="submit"] { min-height: 2.5rem; padding: .5rem 1rem; font-size: .875rem; }
+    #santunanPage #dataViewControls { margin-bottom: 1rem; gap: .75rem; }
+    #santunanPage #viewSelectionCard, #santunanPage #tableModeControls { padding: 1rem; }
+    #santunanPage #tabelYatimDhuafa th, #santunanPage #tabelYatimDhuafa td { padding: .5rem .625rem; font-size: .8125rem; }
+    #santunanPage #tabelYatimDhuafa > tbody > tr:not(.child) > td { white-space: nowrap; }
+    #santunanPage #ageReferenceDate { width: 100%; }
+    #santunanPage .grouped-recipient-table td, #santunanPage .grouped-recipient-table th { padding: .5rem .625rem; font-size: .8125rem; }
+    #santunanPage #verificationToolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1rem; padding: .875rem 1rem; }
+    #santunanPage #verificationSelectedCount { min-width: 6.5rem; font-size: .875rem; color: #334155; }
+    #santunanPage .verification-toolbar-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+    #santunanPage .verification-toolbar-button { display: inline-flex; justify-content: center; align-items: center; gap: .5rem; min-height: 2.375rem; padding: .5rem .875rem; border: 1px solid #059669; border-radius: .625rem; font-size: .8125rem; font-weight: 600; line-height: 1.25; transition: background-color .15s, border-color .15s; }
+    #santunanPage .verification-toolbar-button svg { width: 1rem; height: 1rem; flex-shrink: 0; }
+    #santunanPage #verifySelected { color: white; background: #059669; }
+    #santunanPage #verifySelected:hover:not(:disabled) { background: #047857; border-color: #047857; }
+    #santunanPage #cancelVerificationSelected { color: #475569; border-color: #cbd5e1; background: white; }
+    #santunanPage #cancelVerificationSelected:hover:not(:disabled) { background: #f8fafc; border-color: #94a3b8; }
+    #santunanPage .verification-toolbar-button:disabled { color: #94a3b8 !important; background: #f1f5f9 !important; border-color: #e2e8f0 !important; cursor: not-allowed; }
+    #santunanPage .verification-toolbar-button:focus-visible { outline: 2px solid #10b981; outline-offset: 3px; }
+    #santunanPage .verification-toolbar-hint { margin-left: auto; color: #64748b; font-size: .75rem; }
+    #santunanPage .santunan-actions { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: .375rem; }
+    #santunanPage #tabelYatimDhuafa .santunan-actions { flex-wrap: nowrap; }
+    #santunanPage .santunan-action { display: inline-flex; align-items: center; justify-content: center; gap: .3rem; min-height: 2rem; padding: .375rem .5rem; border: 1px solid #cbd5e1; border-radius: .5rem; font-size: .75rem; font-weight: 600; line-height: 1.2; background: white; color: #475569; white-space: nowrap; }
+    #santunanPage .santunan-action svg { width: .875rem; height: .875rem; flex-shrink: 0; }
+    #santunanPage .santunan-action:hover { background: #f8fafc; }
+    #santunanPage .santunan-action:focus-visible { outline: 2px solid #10b981; outline-offset: 2px; }
+    #santunanPage .santunan-action-edit { border-color: #fde68a; color: #92400e; }
+    #santunanPage .santunan-action-verify, #santunanPage .santunan-action-detail { border-color: #a7f3d0; color: #047857; }
+    #santunanPage .santunan-action-delete { border-color: #fecdd3; color: #be123c; }
+    .santunan-modal { padding: clamp(.75rem, 3vh, 2rem); }
+    .santunan-modal .modal-box { margin: 0 !important; max-height: calc(100vh - 3rem); max-height: calc(100dvh - 3rem); width: calc(100vw - 2rem); border-radius: 1rem; }
+    .santunan-modal .modal-header, .santunan-modal .modal-footer { position: sticky; z-index: 2; background: white; }
+    .santunan-modal .modal-header { top: 0; }
+    .santunan-modal .modal-footer { bottom: 0; }
+    #editModal .modal-box { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+    #editModal #editForm { display: flex; flex-direction: column; width: 100%; min-height: 0; max-height: inherit; }
+    #editModal .modal-header { flex-shrink: 0; padding: 1rem 1.25rem; border-bottom: 1px solid #e2e8f0; }
+    #editModal .modal-header h3 { font-size: 1.125rem; }
+    #editModal .modal-header button { flex-shrink: 0; width: 2rem; height: 2rem; }
+    #editModal .modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 1rem 1.25rem; }
+    #editModal .modal-body input, #editModal .modal-body select, #editModal .modal-body textarea { min-width: 0; max-width: 100%; }
+    #editModal .modal-body > * + * { margin-top: 1rem; }
+    #editModal .modal-footer { flex-shrink: 0; margin: 0; padding: .875rem 1.25rem; border-top: 1px solid #e2e8f0; }
+    #editModal .modal-body input:not([type="hidden"]), #editModal .modal-body select { min-height: 2.5rem; padding-top: .5rem; padding-bottom: .5rem; font-size: .875rem; }
+    #editModal .modal-body textarea { padding-top: .5rem; padding-bottom: .5rem; font-size: .875rem; }
+    #editModal .modal-footer button { min-height: 2.5rem; padding: .5rem 1rem; border-radius: .625rem; font-size: .875rem; }
+    #startYearModal .modal-box > .flex:first-child { position: sticky; top: 0; z-index: 2; background: white; }
+    #startYearForm > .flex:last-child { position: sticky; bottom: 0; background: white; padding-top: .75rem; }
+    @media (max-width: 639px) {
+        #santunanPage { padding-top: 1rem; padding-left: .75rem; padding-right: .75rem; }
+        #santunanPage #filterDataCard { padding: .875rem; }
+        #santunanPage #verificationToolbar { padding: .875rem; gap: .75rem; }
+        #santunanPage .verification-toolbar-actions { width: 100%; display: grid; grid-template-columns: 1fr; }
+        #santunanPage .verification-toolbar-hint { width: 100%; margin: 0; }
+        .santunan-modal { padding: .75rem; }
+        .santunan-modal .modal-box { max-height: calc(100dvh - 1.5rem); width: 100%; max-width: 100%; }
+        #editModal .modal-header, #editModal .modal-body, #editModal .modal-footer { padding: .875rem; }
+        #editModal .modal-footer { flex-direction: row; flex-wrap: wrap; }
+        #editModal .modal-footer button { flex: 1 1 9rem; width: auto; }
     }
 </style>
 

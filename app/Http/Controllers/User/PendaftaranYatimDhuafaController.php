@@ -5,10 +5,11 @@ namespace App\Http\Controllers\User;
 use App\Http\Controllers\Controller;
 use App\Models\SantunanParticipation;
 use App\Models\SantunanPerson;
-use App\Services\SantunanIdentityMatcher;
 use App\Services\SantunanAgeValidationService;
+use App\Services\SantunanIdentityMatcher;
 use App\Services\SantunanParticipationQueryService;
 use App\Services\SantunanSourceInformationService;
+use App\Services\SantunanVerificationService;
 use Carbon\Carbon;
 use Edgaras\StrSim\JaroWinkler;
 use Illuminate\Database\Eloquent\Builder;
@@ -265,7 +266,7 @@ class PendaftaranYatimDhuafaController extends Controller
                     continue;
                 }
 
-                $copy = $record->replicate(['legacy_registration_id']);
+                $copy = $record->replicate(['legacy_registration_id', 'verified_at', 'verified_by']);
                 $copy->tahun_program = $targetYear;
                 $copy->legacy_registration_id = null;
                 $copy->status = 'baru';
@@ -296,6 +297,7 @@ class PendaftaranYatimDhuafaController extends Controller
             ->addColumn('tanggal_lahir_formatted', fn ($row) => $row->tanggal_lahir ? Carbon::parse($row->tanggal_lahir)->format('d/m/Y') : '-')
             ->addColumn('umur_display', fn ($row) => $ages->evaluate($row, $setting)['age'] ?? $this->formatUmur($row))
             ->addColumn('status_usia', fn ($row) => $ages->evaluate($row, $setting)['status'])
+            ->addColumn('is_verified', fn ($row) => $row->verified_at !== null)
             ->addColumn('status_usia_display', fn ($row) => $this->ageStatusBadge($ages->evaluate($row, $setting)))
             ->editColumn('rt', fn ($row) => $row->rt ?: '-')
             ->editColumn('rw', fn ($row) => $row->rw ?: '-')
@@ -383,17 +385,52 @@ class PendaftaranYatimDhuafaController extends Controller
         $this->normalizeRegionFields($data);
         $this->normalizeAge($data);
 
-        DB::transaction(function () use ($participation, $data): void {
-            $participation->person->update($this->personData($data));
-            $participation->update($this->participationData($data, $participation->person_id, $participation->ip_address));
-        });
+        $years = app(SantunanVerificationService::class)->updateRecipient(
+            $participation, $this->personData($data),
+            $this->participationData($data, $participation->person_id, $participation->ip_address), $request->user(),
+        );
 
-        return response()->json(['success' => true, 'message' => "Data {$participation->tahun_program} berhasil diperbarui"]);
+        return response()->json(['success' => true, 'reset_years' => $years, 'message' => "Data {$participation->tahun_program} berhasil diperbarui".($years ? '. Verifikasi direset pada tahun '.implode(', ', $years).'.' : '')]);
     }
 
     public function edit(int $id): JsonResponse
     {
-        return response()->json($this->participationQuery()->where('santunan_participations.id', $id)->firstOrFail());
+        $record = $this->participationQuery()->where('santunan_participations.id', $id)->firstOrFail();
+
+        return response()->json(array_merge($record->toArray(), [
+            'tanggal_lahir' => $record->tanggal_lahir?->format('Y-m-d'),
+            'verified_years' => SantunanParticipation::where('person_id', $record->person_id)->whereNotNull('verified_at')->orderBy('tahun_program')->pluck('tahun_program'),
+        ]));
+    }
+
+    public function detail(int $id): JsonResponse
+    {
+        $record = $this->participationQuery()->where('santunan_participations.id', $id)->firstOrFail();
+
+        return response()->json(array_merge($record->toArray(), ['tanggal_lahir' => $record->tanggal_lahir?->format('Y-m-d')]));
+    }
+
+    public function verification(Request $request, SantunanVerificationService $service): JsonResponse
+    {
+        $data = $request->validate([
+            'tahun_program' => ['required', 'integer', 'min:2000', 'max:2100'],
+            'ids' => ['required', 'array', 'min:1', 'max:'.SantunanVerificationService::MAX_RECORDS],
+            'ids.*' => ['required', 'integer', 'min:1', 'distinct'],
+            'verified' => ['required', 'boolean'],
+        ]);
+        $changed = $service->setVerification($data['ids'], (int) $data['tahun_program'], (bool) $data['verified'], $request->user());
+
+        return response()->json(['success' => true, 'changed' => $changed, 'message' => "{$changed} data berhasil diperbarui."]);
+    }
+
+    public function verificationSummary(Request $request): JsonResponse
+    {
+        $filters = $this->validatedPublicFilters($request);
+        unset($filters['verification']);
+        $counts = $this->applyPublicFilters($this->participationQuery(), $filters)->reorder()
+            ->select([])->selectRaw('COUNT(*) AS total, COALESCE(SUM(santunan_participations.verified_at IS NOT NULL), 0) AS verified')->toBase()->first();
+
+        return response()->json(['total' => (int) $counts->total, 'verified' => (int) $counts->verified, 'unverified' => (int) $counts->total - (int) $counts->verified]);
     }
 
     public function destroy(Request $request, int $id): JsonResponse
@@ -464,6 +501,7 @@ class PendaftaranYatimDhuafaController extends Controller
             'kategori' => ['nullable', Rule::in(SantunanParticipation::CATEGORIES)],
             'rt' => ['nullable', 'string', 'max:5'],
             'rw' => ['nullable', 'string', 'max:5'],
+            'verification' => ['nullable', Rule::in(['verified', 'unverified'])],
             'search' => ['nullable', 'string', 'max:150'],
             'umur_value' => ['nullable', 'integer', 'min:0'],
             'umur_satuan' => ['nullable', Rule::in(['tahun', 'bulan', 'hari'])],
@@ -608,6 +646,7 @@ class PendaftaranYatimDhuafaController extends Controller
                                 'jenis_kelamin' => $row->jenis_kelamin, 'tanggal_lahir' => $row->tanggal_lahir?->format('d/m/Y'),
                                 'umur' => $ages->evaluate($row, $setting)['age'] ?? $this->formatUmur($row),
                                 'kategori' => $row->kategori,
+                                'is_verified' => $row->verified_at !== null,
                                 'status_usia' => $ages->evaluate($row, $setting),
                                 'nama_orang_tua' => $row->nama_orang_tua, 'alamat' => $row->alamat,
                             ])->all(),

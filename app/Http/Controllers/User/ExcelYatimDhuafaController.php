@@ -5,8 +5,8 @@ namespace App\Http\Controllers\User;
 use App\Http\Controllers\Controller;
 use App\Models\SantunanParticipation;
 use App\Models\SantunanPerson;
-use App\Services\SantunanIdentityMatcher;
 use App\Services\SantunanAgeValidationService;
+use App\Services\SantunanIdentityMatcher;
 use App\Services\SantunanRamadhanExportService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -117,6 +117,12 @@ class ExcelYatimDhuafaController extends Controller
 
     public function export(Request $request, SantunanRamadhanExportService $exporter)
     {
+        if ($request->input('export_mode') === 'verified') {
+            $request->merge(['verification' => 'verified']);
+
+            return $this->exportAll($request, $exporter);
+        }
+
         return $request->input('export_mode') === 'all'
             ? $this->exportAll($request, $exporter)
             : $this->exportBySumber($request, $exporter);
@@ -211,6 +217,7 @@ class ExcelYatimDhuafaController extends Controller
     private function validatedExportFilters(Request $request): array
     {
         return $request->validate([
+            'verification' => ['nullable', Rule::in(['verified', 'unverified'])],
             'kategori' => ['nullable', Rule::in(SantunanParticipation::CATEGORIES)],
             'rt' => ['nullable', 'string', 'max:5'],
             'rw' => ['nullable', 'string', 'max:5'],
