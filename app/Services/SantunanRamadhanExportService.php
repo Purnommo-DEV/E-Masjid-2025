@@ -7,6 +7,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use IntlDateFormatter;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
@@ -120,6 +121,213 @@ class SantunanRamadhanExportService
             'record_count' => $records->count(),
             'source_count' => $sources->count(),
         ];
+    }
+
+    /** @return array{spreadsheet: Spreadsheet, filename: string, record_count: int} */
+    public function createRtVerificationForm(int $year, array $filters = []): array
+    {
+        $setting = $this->ages->settingForYear($year);
+        $filters = array_merge($filters, ['tahun' => $year, 'verification' => 'unverified']);
+        $records = $this->participations->apply($this->participations->query(), $filters, $setting)
+            ->whereIn('santunan_participations.kategori', array_keys(self::SHEETS))
+            ->orderBy('santunan_participations.sumber_informasi')->get();
+        $spreadsheet = new Spreadsheet;
+        $spreadsheet->getProperties()->setCreator(config('app.name'))
+            ->setTitle('Form Verifikasi RT - Santunan Ramadhan')
+            ->setCustomProperty('santunan_year', $year);
+        $this->writeRtFormSheets($spreadsheet, $records, $year, $setting);
+        $spreadsheet->setActiveSheetIndex(0);
+
+        return [
+            'spreadsheet' => $spreadsheet,
+            'filename' => "Form-Verifikasi-RT-Santunan-Ramadhan-{$year}.xlsx",
+            'record_count' => $records->count(),
+        ];
+    }
+
+    private function writeRtFormSheets(
+        Spreadsheet $spreadsheet,
+        Collection $records,
+        int $year,
+        \App\Models\SantunanRamadhanAgeSetting $setting,
+    ): void {
+        $usedNames = [];
+        $sheetIndex = 0;
+        $period = "Ramadhan {$this->ramadanHijriYear($year)} H / {$year} M";
+        foreach ($records->groupBy('sumber_informasi') as $source => $sourceRecords) {
+            foreach ($this->sortedRegionGroups($sourceRecords) as $group) {
+                $coordinator = $group->pluck('nama_rt')->filter(fn ($name) => filled($name))
+                    ->map(fn ($name) => trim($name))->unique()->sort(SORT_NATURAL | SORT_FLAG_CASE)->first();
+                $sheet = $sheetIndex++ === 0 ? $spreadsheet->getActiveSheet() : $spreadsheet->createSheet();
+                $sheet->setTitle($this->uniqueSheetName($coordinator ?: (string) $source, $usedNames));
+                $this->configureRtFormSheet($sheet);
+                $lastRow = $this->writeRtFormReport($sheet, $group, (string) $source, $coordinator, $period, $setting);
+                $this->configureRtFormPrintLayout($sheet, $lastRow);
+            }
+        }
+        if ($sheetIndex === 0) {
+            $sheet = $spreadsheet->getActiveSheet();
+            $sheet->setTitle('PENERIMA');
+            $this->configureRtFormSheet($sheet);
+            $lastRow = $this->writeRtFormReport($sheet, collect(), '', null, $period, $setting);
+            $this->configureRtFormPrintLayout($sheet, $lastRow);
+        }
+    }
+
+    private function configureRtFormSheet(Worksheet $sheet): void
+    {
+        $sheet->setShowGridlines(false);
+        $sheet->getParent()->getDefaultStyle()->getFont()->setName('Arial')->setSize(10);
+        $sheet->getParent()->getDefaultStyle()->getAlignment()->setVertical(Alignment::VERTICAL_CENTER);
+
+        foreach ([
+            'A' => 6,
+            'B' => 28,
+            'C' => 20,
+            'D' => 5,
+            'E' => 15,
+            'F' => 23,
+            'G' => 24,
+            'H' => 38,
+            'I' => 20,
+            'J' => 28,
+        ] as $column => $width) {
+            $sheet->getColumnDimension($column)->setWidth($width);
+        }
+    }
+
+    private function configureRtFormPrintLayout(Worksheet $sheet, int $lastRow): void
+    {
+        $sheet->getPageSetup()
+            ->setOrientation(PageSetup::ORIENTATION_LANDSCAPE)
+            ->setPaperSize(PageSetup::PAPERSIZE_A4)
+            ->setFitToPage(true)
+            ->setFitToWidth(1)
+            ->setFitToHeight(0);
+        $sheet->getPageMargins()
+            ->setTop(0.5)
+            ->setRight(0.35)
+            ->setBottom(0.5)
+            ->setLeft(0.35);
+        $sheet->getHeaderFooter()->setOddFooter('Halaman &P dari &N');
+        $sheet->getPageSetup()->setPrintArea('A1:'.'J'.$lastRow);
+        $sheet->getPageSetup()->setRowsToRepeatAtTopByStartAndEnd(11, 11);
+        $sheet->freezePane('C12');
+    }
+
+    private function writeRtFormReport(
+        Worksheet $sheet,
+        Collection $records,
+        string $source,
+        ?string $coordinator,
+        string $periodHeading,
+        \App\Models\SantunanRamadhanAgeSetting $setting,
+    ): int {
+        $this->writeRtFormHeader($sheet, $source, $coordinator, $periodHeading, $setting);
+        $evaluated = $records->map(fn ($record) => [
+            'record' => $record,
+            'evaluation' => $this->ages->evaluate($record, $setting),
+        ]);
+        $eligibleCount = $evaluated->where('evaluation.status', SantunanAgeValidationService::ELIGIBLE)->count();
+        $this->writeSectionRow($sheet, 8, 'BAGIAN A — DAFTAR PENERIMA ('.$eligibleCount.')', 'FFD1FAE5', 11, 'J');
+        $first = $records->first();
+        $region = $first && (filled($first->rt) || filled($first->rw))
+            ? 'RT '.($first->rt ?: '-').' / RW '.($first->rw ?: '-')
+            : 'RT/RW Belum Diisi';
+        $this->writeSectionRow($sheet, 9, $region, 'FFD1FAE5', 10, 'J');
+        $this->writeTotalRow($sheet, 10, $eligibleCount, 'J');
+        $sheet->fromArray([
+            'NO.', 'NAMA PENERIMA', 'KATEGORI', 'JK', 'TANGGAL LAHIR',
+            'UMUR', 'STATUS VALIDASI USIA', 'ALAMAT', 'TTD', 'KETERANGAN',
+        ], null, 'A11');
+        $this->styleTableHeader($sheet, 11, 'J');
+        $sheet->getRowDimension(11)->setRowHeight(32);
+        if ($records->isEmpty()) {
+            $this->writeEmptyMessage($sheet, 12, 'J');
+
+            return 12;
+        }
+
+        $rank = [
+            SantunanAgeValidationService::ELIGIBLE => 0,
+            SantunanAgeValidationService::NEEDS_VERIFICATION => 1,
+            SantunanAgeValidationService::OVER_LIMIT => 2,
+        ];
+        $evaluated = $evaluated->sort(function ($left, $right) use ($rank): int {
+            $statusOrder = ($rank[$left['evaluation']['status']] ?? 1) <=> ($rank[$right['evaluation']['status']] ?? 1);
+            $nameOrder = strnatcasecmp((string) $left['record']->nama_lengkap, (string) $right['record']->nama_lengkap);
+
+            return $statusOrder ?: ($nameOrder ?: ((int) $left['record']->id <=> (int) $right['record']->id));
+        })->values();
+        $row = 12;
+        foreach ($evaluated as $index => $item) {
+            $record = $item['record'];
+            $evaluation = $item['evaluation'];
+            $sheet->setCellValue('A'.$row, $index + 1);
+            $values = [
+                'B' => $record->nama_lengkap ?: 'Belum diisi',
+                'C' => self::SHEETS[$record->kategori] ?? $record->kategori,
+                'D' => $record->jenis_kelamin ?: 'Belum diisi',
+                'F' => $evaluation['age'] ?? $this->formatAge($record),
+                'G' => $evaluation['status'] === SantunanAgeValidationService::OVER_LIMIT
+                    ? 'MELEBIHI BATAS UMUR' : $evaluation['label'],
+                'H' => $record->alamat ?: 'Belum diisi',
+                'I' => '',
+                'J' => '',
+            ];
+            foreach ($values as $column => $value) {
+                $sheet->setCellValueExplicit($column.$row, (string) $value, DataType::TYPE_STRING);
+            }
+            if ($record->tanggal_lahir) {
+                $sheet->setCellValue('E'.$row, ExcelDate::PHPToExcel($record->tanggal_lahir));
+                $sheet->getStyle('E'.$row)->getNumberFormat()->setFormatCode('dd/mm/yyyy');
+            } else {
+                $sheet->setCellValue('E'.$row, 'Belum diisi');
+            }
+            $this->styleTableBody($sheet, $row, $row, 'J');
+            $sheet->getStyle('A'.$row.':J'.$row)->getBorders()->getAllBorders()->getColor()->setARGB('FF94A3B8');
+            // Reserve writing space and grow wrapped rows for long names/addresses.
+            $lines = 1;
+            foreach ($values as $column => $value) {
+                $capacity = max(1, (int) floor($sheet->getColumnDimension($column)->getWidth() * 0.85));
+                $wrapped = 0;
+                foreach (preg_split('/\R/u', (string) $value) as $line) {
+                    $wrapped += max(1, (int) ceil(mb_strwidth($line) / $capacity));
+                }
+                $lines = max($lines, $wrapped);
+            }
+            $sheet->getRowDimension($row)->setRowHeight(min(409, max(42, $lines * 15 + 12)));
+            if ($evaluation['status'] === SantunanAgeValidationService::OVER_LIMIT) {
+                $sheet->getStyle('A'.$row.':'.'J'.$row)->getFont()->setBold(true);
+                $sheet->getStyle('A'.$row.':'.'J'.$row)->getFill()
+                    ->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FFFEE2E2');
+            }
+            $row++;
+        }
+
+        return $row - 1;
+    }
+
+    private function writeRtFormHeader(
+        Worksheet $sheet,
+        string $source,
+        ?string $coordinator,
+        string $periodHeading,
+        \App\Models\SantunanRamadhanAgeSetting $setting,
+    ): void {
+        $this->writeMergedRow($sheet, 1, 'Data Peserta', 14, true, 'J');
+        $this->writeMergedRow($sheet, 2, 'Santunan Anak Yatim dan Dhuafa', 14, true, 'J');
+        $this->writeMergedRow($sheet, 3, 'Masjid Raudhatul Jannah', 12, true, 'J');
+        $this->writeMergedRow($sheet, 4, $periodHeading, 10, false, 'J');
+        $configurationNote = $setting->exists ? '' : ' (default sementara, belum tersimpan)';
+        $this->writeMergedRow($sheet, 5, 'Tanggal acuan usia: '.$setting->tanggal_acuan->format('d/m/Y').$configurationNote, 10, false, 'J');
+        $label = $source;
+        if (filled($coordinator) && $coordinator !== $source) {
+            $label .= ' — '.$coordinator;
+        }
+        $this->writeMergedRow($sheet, 6, 'Sumber Informasi - '.$label, 11, true, 'J');
+        $sheet->getStyle('A6:'.'J'.'6')->getAlignment()->setWrapText(true);
+        $sheet->getRowDimension(6)->setRowHeight(32);
     }
 
     private function configureSheet(Worksheet $sheet): void
@@ -340,44 +548,44 @@ class SantunanRamadhanExportService
             : $heading;
     }
 
-    private function writeMergedRow(Worksheet $sheet, int $row, string $value, int $fontSize, bool $bold): void
+    private function writeMergedRow(Worksheet $sheet, int $row, string $value, int $fontSize, bool $bold, string $lastColumn = self::LAST_COLUMN): void
     {
         $sheet->setCellValue('A'.$row, $value);
-        $sheet->mergeCells('A'.$row.':'.self::LAST_COLUMN.$row);
+        $sheet->mergeCells('A'.$row.':'.$lastColumn.$row);
         $sheet->getStyle('A'.$row)->getFont()->setBold($bold)->setSize($fontSize);
         $sheet->getStyle('A'.$row)->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
         $sheet->getRowDimension($row)->setRowHeight($fontSize + 8);
     }
 
-    private function writeSectionRow(Worksheet $sheet, int $row, string $value, string $fill, int $fontSize): void
+    private function writeSectionRow(Worksheet $sheet, int $row, string $value, string $fill, int $fontSize, string $lastColumn = self::LAST_COLUMN): void
     {
-        $this->writeMergedRow($sheet, $row, $value, $fontSize, true);
-        $sheet->getStyle('A'.$row.':'.self::LAST_COLUMN.$row)
+        $this->writeMergedRow($sheet, $row, $value, $fontSize, true, $lastColumn);
+        $sheet->getStyle('A'.$row.':'.$lastColumn.$row)
             ->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB($fill);
         $sheet->getStyle('A'.$row)->getAlignment()->setHorizontal(Alignment::HORIZONTAL_LEFT);
-        $sheet->getStyle('A'.$row.':'.self::LAST_COLUMN.$row)
+        $sheet->getStyle('A'.$row.':'.$lastColumn.$row)
             ->getBorders()->getOutline()->setBorderStyle(Border::BORDER_THIN)->getColor()->setARGB('FFB7C9B9');
     }
 
-    private function writeTotalRow(Worksheet $sheet, int $row, int $total): void
+    private function writeTotalRow(Worksheet $sheet, int $row, int $total, string $lastColumn = self::LAST_COLUMN): void
     {
         $sheet->setCellValue('A'.$row, 'Total Penerima: '.$total);
-        $sheet->mergeCells('A'.$row.':'.self::LAST_COLUMN.$row);
+        $sheet->mergeCells('A'.$row.':'.$lastColumn.$row);
         $sheet->getStyle('A'.$row)->getFont()->setBold(true);
         $sheet->getStyle('A'.$row)->getAlignment()->setHorizontal(Alignment::HORIZONTAL_LEFT);
     }
 
-    private function writeEmptyMessage(Worksheet $sheet, int $row): void
+    private function writeEmptyMessage(Worksheet $sheet, int $row, string $lastColumn = self::LAST_COLUMN): void
     {
         $sheet->setCellValue('A'.$row, 'Belum ada data penerima.');
-        $sheet->mergeCells('A'.$row.':'.self::LAST_COLUMN.$row);
+        $sheet->mergeCells('A'.$row.':'.$lastColumn.$row);
         $sheet->getStyle('A'.$row)->getFont()->setItalic(true)->getColor()->setARGB('FF666666');
         $sheet->getStyle('A'.$row)->getAlignment()->setHorizontal(Alignment::HORIZONTAL_LEFT);
     }
 
-    private function styleTableHeader(Worksheet $sheet, int $row): void
+    private function styleTableHeader(Worksheet $sheet, int $row, string $lastColumn = self::LAST_COLUMN): void
     {
-        $range = 'A'.$row.':'.self::LAST_COLUMN.$row;
+        $range = 'A'.$row.':'.$lastColumn.$row;
         $sheet->getStyle($range)->getFont()->setBold(true)->getColor()->setARGB('FFFFFFFF');
         $sheet->getStyle($range)->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FF385723');
         $sheet->getStyle($range)->getAlignment()
@@ -388,9 +596,9 @@ class SantunanRamadhanExportService
         $sheet->getRowDimension($row)->setRowHeight(26);
     }
 
-    private function styleTableBody(Worksheet $sheet, int $firstRow, int $lastRow): void
+    private function styleTableBody(Worksheet $sheet, int $firstRow, int $lastRow, string $lastColumn = self::LAST_COLUMN): void
     {
-        $range = 'A'.$firstRow.':'.self::LAST_COLUMN.$lastRow;
+        $range = 'A'.$firstRow.':'.$lastColumn.$lastRow;
         $sheet->getStyle($range)->getAlignment()->setWrapText(true);
         $sheet->getStyle($range)->getBorders()->getAllBorders()
             ->setBorderStyle(Border::BORDER_THIN)->getColor()->setARGB('FFD9E2D9');
@@ -481,9 +689,13 @@ class SantunanRamadhanExportService
     private function uniqueSheetName(string $source, array &$usedNames): string
     {
         $baseName = preg_replace('/[\\\\\/\?\*\[\]:]/u', '-', trim($source, " \t\n\r\0\x0B'"));
-        $baseName = trim((string) $baseName);
+        $baseName = preg_replace('/[\x00-\x1F\x7F]/u', '', (string) $baseName);
+        $baseName = trim((string) $baseName, " \t\n\r\0\x0B'");
+        if (strcasecmp($baseName, 'History') === 0) {
+            $baseName = 'History RT';
+        }
         $baseName = $baseName !== '' ? $baseName : 'Sumber';
-        $candidate = mb_substr($baseName, 0, 31);
+        $candidate = rtrim(mb_substr($baseName, 0, 31), "'");
         $sequence = 2;
         $normalizedUsedNames = array_map('mb_strtolower', $usedNames);
 

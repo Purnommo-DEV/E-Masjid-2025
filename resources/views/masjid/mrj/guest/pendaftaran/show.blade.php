@@ -346,6 +346,10 @@
                                 <input id="exportModeVerified" type="radio" name="export_mode" value="verified" class="mt-1 h-4 w-4">
                                 <span><span class="block font-semibold text-slate-800">Peserta Terverifikasi</span><span class="block text-sm text-slate-500">Seluruh hasil filter tahun, RT/RW, dan pencarian aktif.</span></span>
                             </label>
+                            <label class="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 p-3">
+                                <input id="exportModeRtVerification" type="radio" name="export_mode" value="rt_verification" class="mt-1 h-4 w-4 border-slate-300 text-indigo-600 focus:ring-indigo-500">
+                                <span><span class="block font-semibold text-slate-800">Export Form Verifikasi RT</span><span class="block text-sm text-slate-500">Peserta belum terverifikasi sesuai filter aktif, dipisahkan per sumber dan RT/RW.</span></span>
+                            </label>
                         </fieldset>
 
                         <div id="exportSourceField">
@@ -1065,7 +1069,7 @@
     function syncExportMode() {
         const mode = $('input[name="export_mode"]:checked').val();
         const source = $('#filterSumberExport').val();
-        const exportAll = mode === 'all' || mode === 'verified';
+        const exportAll = mode === 'all' || mode === 'verified' || mode === 'rt_verification';
 
         $('#filterSumberExport')
             .prop('disabled', exportAll)
@@ -1073,7 +1077,9 @@
         $('#exportSourceField').toggleClass('opacity-50', exportAll);
         $('#btnExportBySumber').prop('disabled', !exportAll && !source);
         $('#exportValidation').toggleClass('hidden', exportAll || Boolean(source));
-        $('#exportHelper').text(mode === 'verified'
+        $('#exportHelper').text(mode === 'rt_verification'
+            ? 'Form peserta belum terverifikasi sesuai tahun, sumber dan RT/RW aktif. Setiap RT/RW memiliki sheet tersendiri.'
+            : mode === 'verified'
             ? 'Export seluruh peserta terverifikasi sesuai filter aktif, termasuk hasil di halaman lain.'
             : exportAll
             ? 'Export seluruh sumber informasi. Setiap sumber dibuat menjadi satu sheet.'
@@ -1085,10 +1091,16 @@
         if (this.value === 'verified') {
             $('#filterVerification').val('verified').trigger('change');
             refreshDataViews();
+        } else if (this.value === 'rt_verification') {
+            $('#filterVerification').val('unverified').trigger('change');
+            refreshDataViews();
         }
     });
     $('#filterVerification').on('change.santunanVerifiedExport', function () {
         if (this.value !== 'verified' && $('#exportModeVerified').prop('checked')) {
+            $('#exportModeAll').prop('checked', true);
+            syncExportMode();
+        } else if (this.value !== 'unverified' && $('#exportModeRtVerification').prop('checked')) {
             $('#exportModeAll').prop('checked', true);
             syncExportMode();
         }
@@ -1104,7 +1116,7 @@
         $('#exportRw').val($('#filterRw').val() || '');
         $('#exportSearch').val($('#globalSearch').val().trim());
         $('#exportStatusUsia').val($('#filterStatusUsia').val() || '');
-        $('#exportVerification').val(mode === 'verified' ? 'verified' : ($('#filterVerification').val() || ''));
+        $('#exportVerification').val(mode === 'verified' ? 'verified' : (mode === 'rt_verification' ? 'unverified' : ($('#filterVerification').val() || '')));
 
         if (mode === 'selected' && !source) {
             event.preventDefault();

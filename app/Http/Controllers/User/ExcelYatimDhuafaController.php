@@ -123,7 +123,7 @@ class ExcelYatimDhuafaController extends Controller
             return $this->exportAll($request, $exporter);
         }
 
-        return $request->input('export_mode') === 'all'
+        return in_array($request->input('export_mode'), ['all', 'rt_verification'], true)
             ? $this->exportAll($request, $exporter)
             : $this->exportBySumber($request, $exporter);
     }
@@ -193,7 +193,9 @@ class ExcelYatimDhuafaController extends Controller
         ]);
         $filters = $this->validatedExportFilters($request);
         $filters['sumber_informasi'] = $request->input('active_sumber_informasi');
-        $export = $exporter->createAll((int) $validated['tahun_program'], $filters);
+        $export = $request->input('export_mode') === 'rt_verification'
+            ? $exporter->createRtVerificationForm((int) $validated['tahun_program'], $filters)
+            : $exporter->createAll((int) $validated['tahun_program'], $filters);
 
         if ($export['record_count'] === 0) {
             throw ValidationException::withMessages(['export_mode' => 'Belum ada data pada tahun yang dipilih.']);
