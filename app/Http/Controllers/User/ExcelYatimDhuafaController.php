@@ -198,7 +198,9 @@ class ExcelYatimDhuafaController extends Controller
             : $exporter->createAll((int) $validated['tahun_program'], $filters);
 
         if ($export['record_count'] === 0) {
-            throw ValidationException::withMessages(['export_mode' => 'Belum ada data pada tahun yang dipilih.']);
+            throw ValidationException::withMessages(['export_mode' => $request->input('export_mode') === 'rt_verification'
+                ? 'Tidak ada peserta Belum Terverifikasi sesuai tahun dan filter aktif. Sesuaikan filter lalu coba kembali.'
+                : 'Belum ada data pada tahun yang dipilih.']);
         }
 
         return $this->downloadExport($export);

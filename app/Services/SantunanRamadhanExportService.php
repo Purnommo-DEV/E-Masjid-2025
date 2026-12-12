@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\SantunanParticipation;
+use App\Support\SantunanExportName;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
@@ -159,7 +160,7 @@ class SantunanRamadhanExportService
                 $coordinator = $group->pluck('nama_rt')->filter(fn ($name) => filled($name))
                     ->map(fn ($name) => trim($name))->unique()->sort(SORT_NATURAL | SORT_FLAG_CASE)->first();
                 $sheet = $sheetIndex++ === 0 ? $spreadsheet->getActiveSheet() : $spreadsheet->createSheet();
-                $sheet->setTitle($this->uniqueSheetName($coordinator ?: (string) $source, $usedNames));
+                $sheet->setTitle($this->uniqueSheetName($coordinator ? SantunanExportName::chairman($coordinator) : (string) $source, $usedNames));
                 $this->configureRtFormSheet($sheet);
                 $lastRow = $this->writeRtFormReport($sheet, $group, (string) $source, $coordinator, $period, $setting);
                 $this->configureRtFormPrintLayout($sheet, $lastRow);
@@ -323,7 +324,7 @@ class SantunanRamadhanExportService
         $this->writeMergedRow($sheet, 5, 'Tanggal acuan usia: '.$setting->tanggal_acuan->format('d/m/Y').$configurationNote, 10, false, 'J');
         $label = $source;
         if (filled($coordinator) && $coordinator !== $source) {
-            $label .= ' — '.$coordinator;
+            $label .= ' — '.SantunanExportName::chairman($coordinator);
         }
         $this->writeMergedRow($sheet, 6, 'Sumber Informasi - '.$label, 11, true, 'J');
         $sheet->getStyle('A6:'.'J'.'6')->getAlignment()->setWrapText(true);
@@ -479,7 +480,7 @@ class SantunanRamadhanExportService
                     ? 'MELEBIHI BATAS UMUR' : $evaluation['label'];
                 $sheet->setCellValue('G'.$row, $statusLabel);
                 $sheet->setCellValue('H'.$row, filled($record->rt) || filled($record->rw) ? 'RT '.($record->rt ?: '-').' / RW '.($record->rw ?: '-') : '-');
-                $sheet->setCellValue('I'.$row, $record->nama_rt ?: '-');
+                $sheet->setCellValue('I'.$row, SantunanExportName::chairman($record->nama_rt) ?: '-');
                 $sheet->setCellValue('J'.$row, $record->sumber_informasi ?: '-');
                 $sheet->setCellValue('K'.$row, $record->alamat ?: 'Belum diisi');
                 if ($evaluation['status'] === SantunanAgeValidationService::OVER_LIMIT) {
@@ -540,7 +541,7 @@ class SantunanRamadhanExportService
         $heading = "RT {$rtLabel} / RW {$rwLabel}";
 
         if (filled($coordinator)) {
-            return $heading.' — '.$coordinator;
+            return $heading.' — '.SantunanExportName::chairman($coordinator);
         }
 
         return $rtLabel === 'Belum diisi' && $rwLabel === 'Belum diisi'

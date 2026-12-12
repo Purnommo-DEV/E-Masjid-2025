@@ -109,6 +109,8 @@
                 @endforeach
             </section>
 
+            @include('masjid.mrj.guest.pendaftaran.coupons')
+
             <!-- Filter Section (UI baru sesuai referensi) -->
             <div id="filterDataCard" class="bg-white rounded-2xl shadow-lg border border-emerald-100/60 p-6 lg:p-10 mb-10">
                 <div class="mb-6 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
@@ -326,29 +328,33 @@
 
                         <fieldset class="space-y-2">
                             <legend class="mb-1 text-sm font-semibold text-slate-700">Mode Export</legend>
-                            <label class="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 p-3">
+                            <label class="santunan-export-option">
                                 <input id="exportModeSelected" type="radio" name="export_mode" value="selected" checked
-                                    class="mt-1 h-4 w-4 border-slate-300 text-indigo-600 focus:ring-indigo-500">
+                                    class="santunan-export-radio">
                                 <span>
                                     <span class="block font-semibold text-slate-800">Export Sumber Terpilih</span>
                                     <span class="block text-sm text-slate-500">Satu sumber ke sheet PENERIMA.</span>
                                 </span>
                             </label>
-                            <label class="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 p-3">
+                            <label class="santunan-export-option">
                                 <input id="exportModeAll" type="radio" name="export_mode" value="all"
-                                    class="mt-1 h-4 w-4 border-slate-300 text-indigo-600 focus:ring-indigo-500">
+                                    class="santunan-export-radio">
                                 <span>
                                     <span class="block font-semibold text-slate-800">Export Semuanya</span>
                                     <span class="block text-sm text-slate-500">Setiap sumber informasi dibuat menjadi satu sheet.</span>
                                 </span>
                             </label>
-                            <label class="flex cursor-pointer items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3">
-                                <input id="exportModeVerified" type="radio" name="export_mode" value="verified" class="mt-1 h-4 w-4">
+                            <label class="santunan-export-option">
+                                <input id="exportModeVerified" type="radio" name="export_mode" value="verified" class="santunan-export-radio">
                                 <span><span class="block font-semibold text-slate-800">Peserta Terverifikasi</span><span class="block text-sm text-slate-500">Seluruh hasil filter tahun, RT/RW, dan pencarian aktif.</span></span>
                             </label>
-                            <label class="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 p-3">
-                                <input id="exportModeRtVerification" type="radio" name="export_mode" value="rt_verification" class="mt-1 h-4 w-4 border-slate-300 text-indigo-600 focus:ring-indigo-500">
+                            <label class="santunan-export-option">
+                                <input id="exportModeRtVerification" type="radio" name="export_mode" value="rt_verification" class="santunan-export-radio">
                                 <span><span class="block font-semibold text-slate-800">Export Form Verifikasi RT</span><span class="block text-sm text-slate-500">Peserta belum terverifikasi sesuai filter aktif, dipisahkan per sumber dan RT/RW.</span></span>
+                            </label>
+                            <label class="santunan-export-option">
+                                <input id="exportModeCoupons" type="radio" name="export_mode" value="coupons" class="santunan-export-radio">
+                                <span><span class="block font-semibold text-slate-800">Export Daftar Nomor Kupon</span><span class="block text-sm text-slate-500">Nomor final tersimpan seluruh periode, tanpa preview atau penyesuaian.</span></span>
                             </label>
                         </fieldset>
 
@@ -1069,7 +1075,7 @@
     function syncExportMode() {
         const mode = $('input[name="export_mode"]:checked').val();
         const source = $('#filterSumberExport').val();
-        const exportAll = mode === 'all' || mode === 'verified' || mode === 'rt_verification';
+        const exportAll = mode === 'all' || mode === 'verified' || mode === 'rt_verification' || mode === 'coupons';
 
         $('#filterSumberExport')
             .prop('disabled', exportAll)
@@ -1077,7 +1083,9 @@
         $('#exportSourceField').toggleClass('opacity-50', exportAll);
         $('#btnExportBySumber').prop('disabled', !exportAll && !source);
         $('#exportValidation').toggleClass('hidden', exportAll || Boolean(source));
-        $('#exportHelper').text(mode === 'rt_verification'
+        $('#exportHelper').text(mode === 'coupons'
+            ? 'Download langsung kupon final yang masih valid untuk seluruh tahun terpilih. Filter tabel dan halaman aktif tidak membatasi daftar kupon.'
+            : mode === 'rt_verification'
             ? 'Form peserta belum terverifikasi sesuai tahun, sumber dan RT/RW aktif. Setiap RT/RW memiliki sheet tersendiri.'
             : mode === 'verified'
             ? 'Export seluruh peserta terverifikasi sesuai filter aktif, termasuk hasil di halaman lain.'
@@ -1091,25 +1099,24 @@
         if (this.value === 'verified') {
             $('#filterVerification').val('verified').trigger('change');
             refreshDataViews();
-        } else if (this.value === 'rt_verification') {
-            $('#filterVerification').val('unverified').trigger('change');
-            refreshDataViews();
         }
     });
     $('#filterVerification').on('change.santunanVerifiedExport', function () {
         if (this.value !== 'verified' && $('#exportModeVerified').prop('checked')) {
             $('#exportModeAll').prop('checked', true);
             syncExportMode();
-        } else if (this.value !== 'unverified' && $('#exportModeRtVerification').prop('checked')) {
-            $('#exportModeAll').prop('checked', true);
-            syncExportMode();
         }
     });
     syncExportMode();
 
-    $('#formExportSantunan').on('submit', function (event) {
+    let rtExportSubmitting = false;
+    $('#formExportSantunan').on('submit', async function (event) {
         const mode = $('input[name="export_mode"]:checked').val();
+        // RT and coupon exports handle validation/download responses without navigating away.
+        if (mode === 'rt_verification' || mode === 'coupons') event.preventDefault();
+        if (rtExportSubmitting) { event.preventDefault(); return; }
         const source = $('#filterSumberExport').val();
+        $('#exportYear').val($('#filterTahun').val());
         $('#exportActiveSource').val($('#filterSumber').val() || '');
         $('#exportKategori').val($('#filterKategori').val() || '');
         $('#exportRt').val($('#filterRt').val() || '');
@@ -1126,6 +1133,49 @@
                 text: 'Silakan pilih sumber informasi terlebih dahulu.',
                 confirmButtonColor: '#4f46e5'
             });
+            return;
+        }
+
+        if (mode === 'rt_verification' || mode === 'coupons') {
+            rtExportSubmitting = true;
+            $('#btnExportBySumber').prop('disabled', true);
+            $('#exportLoading').removeClass('hidden');
+            try {
+                const response = await fetch(mode === 'coupons' ? @json(route('santunan-ramadhan.coupons.export')) : this.action, {
+                    method: 'POST',
+                    headers: { 'Accept': 'application/json' },
+                    body: new FormData(this),
+                });
+                const contentType = response.headers.get('Content-Type') || '';
+                if (response.redirected) throw new Error('Export dialihkan oleh server. Silakan muat ulang sesi pada tab lain, lalu coba kembali.');
+                if (!response.ok || !contentType.includes('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')) {
+                    const result = contentType.includes('application/json') ? await response.json() : null;
+                    const message = Object.values(result?.errors || {}).flat().join(' ') || result?.message || 'Export gagal. Silakan coba kembali.';
+                    if (response.status === 422) {
+                        await Swal.fire({ icon: 'info', title: 'Export belum tersedia', text: message, heightAuto: false, returnFocus: false });
+                        return;
+                    }
+                    throw new Error(message);
+                }
+                const disposition = response.headers.get('Content-Disposition') || '';
+                const encodedName = disposition.match(/filename\*=utf-8''([^;]+)/i);
+                const plainName = disposition.match(/filename="([^"]+)"|filename=([^;]+)/i);
+                const filename = encodedName ? decodeURIComponent(encodedName[1]) : (plainName?.[1] || plainName?.[2] || `${mode === 'coupons' ? 'Daftar-Nomor-Kupon-Santunan' : 'Form-Verifikasi-RT-Santunan-Ramadhan'}-${$('#exportYear').val()}.xlsx`);
+                const url = URL.createObjectURL(await response.blob());
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = filename;
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+            } catch (error) {
+                await Swal.fire({ icon: 'error', title: 'Export gagal', text: error.message, heightAuto: false, returnFocus: false });
+            } finally {
+                rtExportSubmitting = false;
+                $('#exportLoading').addClass('hidden');
+                syncExportMode();
+            }
             return;
         }
 
@@ -2519,6 +2569,35 @@
 
 <!-- CSS Override (pastikan semua teks gelap & kolom terlihat) -->
 <style>
+    #formExportSantunan .santunan-export-option {
+        display: flex;
+        align-items: flex-start;
+        gap: .75rem;
+        padding: .75rem;
+        border: 1px solid #e2e8f0;
+        border-radius: .75rem;
+        background: #fff;
+        color: #1e293b;
+        cursor: pointer;
+        transition: border-color .15s ease, background-color .15s ease;
+    }
+    #formExportSantunan .santunan-export-option:hover { border-color: #94a3b8; }
+    #formExportSantunan .santunan-export-option:has(input:checked) {
+        background: #ecfdf5;
+        border-color: #059669;
+    }
+    #formExportSantunan .santunan-export-option:has(input:checked):hover { border-color: #047857; }
+    #formExportSantunan .santunan-export-option:focus-within { outline: 2px solid #6ee7b7; outline-offset: 2px; }
+    #formExportSantunan .santunan-export-radio {
+        flex-shrink: 0;
+        width: 1rem;
+        height: 1rem;
+        margin-top: .25rem;
+        color: #059669;
+        accent-color: #059669;
+        border-color: #cbd5e1;
+        --tw-ring-color: #059669;
+    }
     /* =========================
        GLOBAL TEXT COLOR FIX
        ========================= */

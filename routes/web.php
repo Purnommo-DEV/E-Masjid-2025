@@ -243,6 +243,10 @@ Route::post('/set-location', [HomeController::class, 'setLocation'])
     ->name('set.location');
 
 Route::prefix('santunan-ramadhan')->name('santunan-ramadhan.')->group(function () {
+    Route::get('/coupons', [\App\Http\Controllers\User\SantunanCouponController::class, 'index'])->name('coupons.index');
+    Route::post('/coupons/preview', [\App\Http\Controllers\User\SantunanCouponController::class, 'preview'])->name('coupons.preview');
+    Route::post('/coupons/save', [\App\Http\Controllers\User\SantunanCouponController::class, 'save'])->middleware('throttle:10,1')->name('coupons.save');
+    Route::post('/coupons/export', [\App\Http\Controllers\User\SantunanCouponController::class, 'export'])->name('coupons.export');
     Route::get('/', [PendaftaranYatimDhuafaController::class, 'indexPublik'])->name('index');
     Route::get('/daftar-anak-yatim-dhuafa', [PendaftaranYatimDhuafaController::class, 'index'])->name('form');
     Route::get('/data', [PendaftaranYatimDhuafaController::class, 'dataTable'])->name('data');

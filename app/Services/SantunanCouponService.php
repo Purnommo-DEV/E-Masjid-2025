@@ -1,0 +1,218 @@
+<?php
+
+namespace App\Services;
+
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class SantunanCouponService
+{
+    public function __construct(private readonly SantunanParticipationQueryService $queries, private readonly SantunanAgeValidationService $ages) {}
+
+    public function eligible(int $year): Collection
+    {
+        $setting = $this->ages->settingForYear($year);
+
+        return $this->queries->apply($this->queries->query(), ['tahun' => $year, 'verification' => 'verified'], $setting)
+            ->whereIn('santunan_participations.kategori', \App\Models\SantunanParticipation::CATEGORIES)->get()
+            ->filter(fn ($record) => $this->ages->evaluate($record, $setting)['status'] === SantunanAgeValidationService::ELIGIBLE)
+            ->keyBy('id');
+    }
+
+    public function state(int $year): array
+    {
+        $setting = DB::table('santunan_coupon_settings')->where('tahun_program', $year)->first();
+        $records = $this->eligible($year);
+        $issued = DB::table('santunan_coupons')->where('tahun_program', $year)->orderBy('number')->get();
+        $config = $setting ? json_decode($setting->configuration, true) : ['mode' => 'automatic', 'start' => 1, 'sources' => []];
+        $names = $this->queries->query()->forYear($year)->get()->pluck('sumber_informasi')
+            ->map(fn ($name) => $this->source($name))->merge($issued->pluck('source'))->unique()->sort(SORT_NATURAL | SORT_FLAG_CASE);
+        $known = collect($config['sources'])->pluck('name')->all();
+        foreach ($names as $name) {
+            if (! in_array($name, $known, true)) {
+                $config['sources'][] = ['name' => $name, 'color' => '#047857', 'is_rt' => false, 'start' => 1];
+            }
+        }
+        $sources = collect($config['sources'])->map(function ($source) use ($records, $issued): array {
+            $source['count'] = $records->filter(fn ($record) => $this->source($record->sumber_informasi) === $source['name'])->count();
+            $numbers = $issued->where('source', $source['name'])->pluck('number');
+            $source['issued_count'] = $numbers->count();
+            $source['issued_range'] = $this->ranges($numbers);
+            $source['active_count'] = $issued->where('source', $source['name'])
+                ->filter(fn ($coupon) => $records->has($coupon->participation_id))->count();
+            $source['pending_count'] = $records->filter(fn ($record) => $this->source($record->sumber_informasi) === $source['name'])
+                ->keys()->diff($issued->pluck('participation_id'))->count();
+
+            return $source;
+        })->values()->all();
+
+        return [
+            'configuration' => array_merge($config, ['sources' => $sources]),
+            'revision' => (int) ($setting?->revision ?? 0),
+            'preview_context' => $this->previewContext($year, $records, $issued, (bool) $setting?->finalized_at),
+            'can_export' => (bool) $setting?->finalized_at && $issued->contains(fn ($coupon) => $records->has($coupon->participation_id)),
+            'finalized_at' => $setting?->finalized_at,
+            'changed' => $setting?->finalized_at && $setting->fingerprint !== $this->fingerprint($records),
+            'total' => $records->count(), 'issued' => $issued->count(),
+            'invalid' => $issued->filter(fn ($coupon) => ! $records->has($coupon->participation_id))->count(),
+            'pending' => $records->keys()->diff($issued->pluck('participation_id'))->count(),
+            'last' => (int) ($issued->max('number') ?? 0),
+        ];
+    }
+
+    public function preview(int $year, array $config): array
+    {
+        $config = $this->normalizeConfiguration($config);
+        $records = $this->eligible($year);
+        $issued = DB::table('santunan_coupons')->where('tahun_program', $year)->orderBy('number')->get();
+        $finalized = DB::table('santunan_coupon_settings')->where('tahun_program', $year)->whereNotNull('finalized_at')->exists();
+        $names = collect($config['sources'])->pluck('name');
+        $required = $records->toBase()->map(fn ($record) => $this->source($record->sumber_informasi))->merge($issued->pluck('source'))->unique();
+        if ($required->diff($names)->isNotEmpty() || $names->duplicates()->isNotEmpty()) {
+            $this->fail('Daftar sumber berubah atau berulang. Muat ulang pengaturan.');
+        }
+        $pending = $records->except($issued->pluck('participation_id')->all());
+        $next = $finalized ? ((int) $issued->max('number') + 1) : (int) $config['start'];
+        $rows = [];
+        $sources = [];
+        foreach ($config['sources'] as $source) {
+            $group = ($finalized ? $pending : $records)->filter(fn ($record) => $this->source($record->sumber_informasi) === $source['name']);
+            $start = ! $finalized && $config['mode'] === 'manual' ? (int) $source['start'] : $next;
+            if ($group->isNotEmpty() && $start !== $next) {
+                $this->fail('Rentang harus berkesinambungan sesuai urutan sumber, tanpa duplikasi, overlap, atau celah.');
+            }
+            $ordinal = (int) ($issued->where('source', $source['name'])->max('ordinal') ?? 0);
+            $group = $group->sort(function ($a, $b) use ($source): int {
+                $region = $source['is_rt'] ? strnatcasecmp($this->sortRegion($a), $this->sortRegion($b)) : 0;
+
+                return $region ?: (strnatcasecmp($a->nama_lengkap, $b->nama_lengkap) ?: ($a->id <=> $b->id));
+            });
+            foreach ($group as $record) {
+                if ($next > 1000000000) {
+                    $this->fail('Nomor kupon terakhir melewati batas 1.000.000.000.');
+                }
+                $rows[] = ['tahun_program' => $year, 'participation_id' => $record->id, 'number' => $next++,
+                    'source' => $source['name'], 'region' => $source['is_rt'] && filled($record->rt) && filled($record->rw)
+                        ? 'RT '.$record->rt.' / RW '.$record->rw : null, 'ordinal' => ++$ordinal];
+            }
+            $sources[] = ['name' => $source['name'], 'count' => $group->count(), 'start' => $group->isEmpty() ? null : $start,
+                'end' => $group->isEmpty() ? null : $next - 1];
+        }
+
+        $result = ['sources' => $sources, 'total' => count($rows), 'last' => $next - 1, 'append_only' => $finalized,
+            'fingerprint' => $this->fingerprint($records), 'rows' => $rows];
+        $result['preview_context'] = $this->previewContext($year, $records, $issued, $finalized);
+        // Hash only normalized configuration and relevant data, not response structure or timestamps.
+        $result['token'] = hash('sha256', json_encode([$config, $result['preview_context']]));
+
+        return $result;
+    }
+
+    public function save(int $year, array $config, int $revision, bool $finalize, bool $adjust, ?string $token): array
+    {
+        $config = $this->normalizeConfiguration($config);
+        // Read IDs before the transaction so its consistent snapshot starts after locks are acquired.
+        $personIds = \App\Models\SantunanParticipation::forYear($year)->pluck('person_id')->unique()->sort()->values();
+
+        return DB::transaction(function () use ($year, $config, $revision, $finalize, $adjust, $token, $personIds): array {
+            DB::table('santunan_coupon_settings')->insertOrIgnore(['tahun_program' => $year, 'configuration' => json_encode($config), 'created_at' => now(), 'updated_at' => now()]);
+            $setting = DB::table('santunan_coupon_settings')->where('tahun_program', $year)->lockForUpdate()->first();
+            if ((int) $setting->revision !== $revision) {
+                throw ValidationException::withMessages(['revision' => 'Pengaturan telah diubah. Muat ulang sebelum melanjutkan.']);
+            }
+            if ($setting->finalized_at && (! $adjust || ! $finalize)) {
+                $this->fail('Kupon sudah final. Gunakan penyesuaian eksplisit; nomor terbit tetap dipertahankan.');
+            }
+            // Match verification lock order: person first, then annual participation.
+            \App\Models\SantunanPerson::whereIn('id', $personIds)->orderBy('id')->lockForUpdate()->get();
+            \App\Models\SantunanParticipation::forYear($year)->orderBy('id')->lockForUpdate()->get();
+            \App\Models\SantunanRamadhanAgeSetting::where('tahun_program', $year)->lockForUpdate()->first();
+            $preview = $this->preview($year, $config);
+            if ($finalize && (! $token || ! hash_equals($preview['token'], $token))) {
+                throw ValidationException::withMessages(['token' => 'Konfigurasi atau data penerima berubah sejak preview. Klik Preview untuk melihat perubahan sebelum menyimpan.']);
+            }
+            if ($finalize && ! $setting->finalized_at && $preview['total'] === 0) {
+                $this->fail('Belum ada penerima yang memenuhi syarat.');
+            }
+            if ($finalize) {
+                foreach ($preview['rows'] as $row) {
+                    DB::table('santunan_coupons')->insert($row + ['issued_at' => now()]);
+                }
+            }
+            DB::table('santunan_coupon_settings')->where('id', $setting->id)->update([
+                'configuration' => json_encode($config), 'revision' => $revision + 1, 'updated_at' => now(),
+                'finalized_at' => $finalize ? now() : null,
+                'fingerprint' => $finalize ? $preview['fingerprint'] : null,
+            ]);
+
+            return $this->state($year);
+        }, 3);
+    }
+
+    public function active(int $year): array
+    {
+        $setting = DB::table('santunan_coupon_settings')->where('tahun_program', $year)->whereNotNull('finalized_at')->first();
+        if (! $setting) {
+            $this->fail('Finalisasikan nomor kupon terlebih dahulu.');
+        }
+        $records = $this->eligible($year);
+        $coupons = DB::table('santunan_coupons')->where('tahun_program', $year)->orderBy('number')->get()
+            ->filter(fn ($coupon) => $records->has($coupon->participation_id));
+        if ($coupons->isEmpty()) {
+            $this->fail('Tidak ada kupon final yang masih valid.');
+        }
+
+        return [json_decode($setting->configuration, true), $coupons, $records];
+    }
+
+    public function ranges(Collection $numbers): string
+    {
+        $ranges = []; $start = null; $end = null;
+        foreach ($numbers->sort()->values() as $number) {
+            $number = (int) $number;
+            if ($start === null) { $start = $end = $number; continue; }
+            if ($number === $end + 1) { $end = $number; continue; }
+            $ranges[] = $start === $end ? (string) $start : "{$start}–{$end}";
+            $start = $end = $number;
+        }
+        if ($start !== null) { $ranges[] = $start === $end ? (string) $start : "{$start}–{$end}"; }
+
+        return implode(', ', $ranges) ?: '—';
+    }
+
+    private function source(?string $name): string { return filled($name) ? $name : '(Tanpa Sumber)'; }
+
+    private function sortRegion($record): string
+    {
+        return filled($record->rt) && filled($record->rw) ? sprintf('%010d/%010d', (int) $record->rw, (int) $record->rt) : 'zz';
+    }
+
+    private function fingerprint(Collection $records): string
+    {
+        return hash('sha256', $records->sortKeys()->map(fn ($record) => [
+            $record->id, $record->sumber_informasi, $record->rt, $record->rw, $record->nama_lengkap,
+            $record->tanggal_lahir?->format('Y-m-d'), $record->jenis_kelamin, $record->nama_orang_tua, $record->alamat,
+        ])->values()->toJson());
+    }
+
+    private function normalizeConfiguration(array $config): array
+    {
+        return ['mode' => (string) $config['mode'], 'start' => (int) $config['start'],
+            'sources' => array_map(fn ($source) => [
+                'name' => (string) $source['name'], 'color' => strtolower($source['color']),
+                'is_rt' => (bool) $source['is_rt'], 'start' => (int) $source['start'],
+            ], array_values($config['sources']))];
+    }
+
+    private function previewContext(int $year, Collection $records, Collection $issued, bool $finalized): string
+    {
+        return hash('sha256', json_encode([$year, $finalized, $this->fingerprint($records),
+            $issued->sortBy('number')->map(fn ($coupon) => [
+                (int) $coupon->participation_id, (int) $coupon->number, $coupon->source, $coupon->region, (int) $coupon->ordinal,
+            ])->values()->all(),
+        ]));
+    }
+
+    private function fail(string $message): never { throw ValidationException::withMessages(['coupon' => $message]); }
+}
