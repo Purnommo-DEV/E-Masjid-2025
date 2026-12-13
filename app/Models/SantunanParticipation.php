@@ -19,6 +19,16 @@ class SantunanParticipation extends Model
         'verified_at' => 'datetime',
     ];
 
+    protected static function booted(): void
+    {
+        static::saving(fn (self $record) => app(\App\Services\SantunanSourceIdentityService::class)->bind($record));
+    }
+
+    public function source(): BelongsTo
+    {
+        return $this->belongsTo(SantunanSource::class, 'source_id');
+    }
+
     public function person(): BelongsTo
     {
         return $this->belongsTo(SantunanPerson::class, 'person_id');

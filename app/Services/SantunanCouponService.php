@@ -8,6 +8,7 @@ use Illuminate\Validation\ValidationException;
 
 class SantunanCouponService
 {
+    private array $sourceLabels = [];
     public function __construct(private readonly SantunanParticipationQueryService $queries, private readonly SantunanAgeValidationService $ages) {}
 
     public function eligible(int $year): Collection
@@ -22,12 +23,14 @@ class SantunanCouponService
 
     public function state(int $year): array
     {
+        $this->sourceLabels = [];
         $setting = DB::table('santunan_coupon_settings')->where('tahun_program', $year)->first();
         $records = $this->eligible($year);
-        $issued = DB::table('santunan_coupons')->where('tahun_program', $year)->orderBy('number')->get();
+        $issued = $this->issued($year);
         $config = $setting ? json_decode($setting->configuration, true) : ['mode' => 'automatic', 'start' => 1, 'sources' => []];
-        $names = $this->queries->query()->forYear($year)->get()->pluck('sumber_informasi')
-            ->map(fn ($name) => $this->source($name))->merge($issued->pluck('source'))->unique()->sort(SORT_NATURAL | SORT_FLAG_CASE);
+        $config = $this->normalizeConfiguration($config);
+        $names = $this->queries->query()->forYear($year)->get()
+            ->map(fn ($record) => $this->source($record->sumber_informasi, $record->source_id))->merge($issued->pluck('source'))->unique()->sort(SORT_NATURAL | SORT_FLAG_CASE);
         $known = collect($config['sources'])->pluck('name')->all();
         foreach ($names as $name) {
             if (! in_array($name, $known, true)) {
@@ -35,13 +38,13 @@ class SantunanCouponService
             }
         }
         $sources = collect($config['sources'])->map(function ($source) use ($records, $issued): array {
-            $source['count'] = $records->filter(fn ($record) => $this->source($record->sumber_informasi) === $source['name'])->count();
+            $source['count'] = $records->filter(fn ($record) => $this->source($record->sumber_informasi, $record->source_id) === $source['name'])->count();
             $numbers = $issued->where('source', $source['name'])->pluck('number');
             $source['issued_count'] = $numbers->count();
             $source['issued_range'] = $this->ranges($numbers);
             $source['active_count'] = $issued->where('source', $source['name'])
                 ->filter(fn ($coupon) => $records->has($coupon->participation_id))->count();
-            $source['pending_count'] = $records->filter(fn ($record) => $this->source($record->sumber_informasi) === $source['name'])
+            $source['pending_count'] = $records->filter(fn ($record) => $this->source($record->sumber_informasi, $record->source_id) === $source['name'])
                 ->keys()->diff($issued->pluck('participation_id'))->count();
 
             return $source;
@@ -63,12 +66,13 @@ class SantunanCouponService
 
     public function preview(int $year, array $config): array
     {
+        $this->sourceLabels = [];
         $config = $this->normalizeConfiguration($config);
         $records = $this->eligible($year);
-        $issued = DB::table('santunan_coupons')->where('tahun_program', $year)->orderBy('number')->get();
+        $issued = $this->issued($year);
         $finalized = DB::table('santunan_coupon_settings')->where('tahun_program', $year)->whereNotNull('finalized_at')->exists();
         $names = collect($config['sources'])->pluck('name');
-        $required = $records->toBase()->map(fn ($record) => $this->source($record->sumber_informasi))->merge($issued->pluck('source'))->unique();
+        $required = $records->toBase()->map(fn ($record) => $this->source($record->sumber_informasi, $record->source_id))->merge($issued->pluck('source'))->unique();
         if ($required->diff($names)->isNotEmpty() || $names->duplicates()->isNotEmpty()) {
             $this->fail('Daftar sumber berubah atau berulang. Muat ulang pengaturan.');
         }
@@ -77,7 +81,7 @@ class SantunanCouponService
         $rows = [];
         $sources = [];
         foreach ($config['sources'] as $source) {
-            $group = ($finalized ? $pending : $records)->filter(fn ($record) => $this->source($record->sumber_informasi) === $source['name']);
+            $group = ($finalized ? $pending : $records)->filter(fn ($record) => $this->source($record->sumber_informasi, $record->source_id) === $source['name']);
             $start = ! $finalized && $config['mode'] === 'manual' ? (int) $source['start'] : $next;
             if ($group->isNotEmpty() && $start !== $next) {
                 $this->fail('Rentang harus berkesinambungan sesuai urutan sumber, tanpa duplikasi, overlap, atau celah.');
@@ -95,6 +99,9 @@ class SantunanCouponService
                 $rows[] = ['tahun_program' => $year, 'participation_id' => $record->id, 'number' => $next++,
                     'source' => $source['name'], 'region' => $source['is_rt'] && filled($record->rt) && filled($record->rw)
                         ? 'RT '.$record->rt.' / RW '.$record->rw : null, 'ordinal' => ++$ordinal];
+                if (app(SantunanSourceIdentityService::class)->available()) {
+                    $rows[array_key_last($rows)]['source_id'] = app(SantunanSourceIdentityService::class)->find($record->sumber_informasi, $record->source_id)?->id;
+                }
             }
             $sources[] = ['name' => $source['name'], 'count' => $group->count(), 'start' => $group->isEmpty() ? null : $start,
                 'end' => $group->isEmpty() ? null : $next - 1];
@@ -111,6 +118,7 @@ class SantunanCouponService
 
     public function save(int $year, array $config, int $revision, bool $finalize, bool $adjust, ?string $token): array
     {
+        $this->sourceLabels = [];
         $config = $this->normalizeConfiguration($config);
         // Read IDs before the transaction so its consistent snapshot starts after locks are acquired.
         $personIds = \App\Models\SantunanParticipation::forYear($year)->pluck('person_id')->unique()->sort()->values();
@@ -152,18 +160,19 @@ class SantunanCouponService
 
     public function active(int $year): array
     {
+        $this->sourceLabels = [];
         $setting = DB::table('santunan_coupon_settings')->where('tahun_program', $year)->whereNotNull('finalized_at')->first();
         if (! $setting) {
             $this->fail('Finalisasikan nomor kupon terlebih dahulu.');
         }
         $records = $this->eligible($year);
-        $coupons = DB::table('santunan_coupons')->where('tahun_program', $year)->orderBy('number')->get()
+        $coupons = $this->issued($year)
             ->filter(fn ($coupon) => $records->has($coupon->participation_id));
         if ($coupons->isEmpty()) {
             $this->fail('Tidak ada kupon final yang masih valid.');
         }
 
-        return [json_decode($setting->configuration, true), $coupons, $records];
+        return [$this->normalizeConfiguration(json_decode($setting->configuration, true)), $coupons, $records];
     }
 
     public function ranges(Collection $numbers): string
@@ -181,7 +190,20 @@ class SantunanCouponService
         return implode(', ', $ranges) ?: '—';
     }
 
-    private function source(?string $name): string { return filled($name) ? $name : '(Tanpa Sumber)'; }
+    private function source(?string $name, ?int $id = null): string
+    {
+        $key = ($id ?? '').'|'.$name;
+        return $this->sourceLabels[$key] ??= app(SantunanSourceIdentityService::class)->label($name, $id);
+    }
+
+    private function issued(int $year): Collection
+    {
+        return DB::table('santunan_coupons')->where('tahun_program', $year)->orderBy('number')->get()->map(function ($coupon) {
+            $coupon->issued_source_name = $coupon->source;
+            $coupon->source = $this->source($coupon->source, $coupon->source_id ?? null);
+            return $coupon;
+        });
+    }
 
     private function sortRegion($record): string
     {
@@ -200,7 +222,7 @@ class SantunanCouponService
     {
         return ['mode' => (string) $config['mode'], 'start' => (int) $config['start'],
             'sources' => array_map(fn ($source) => [
-                'name' => (string) $source['name'], 'color' => strtolower($source['color']),
+                'name' => $this->source((string) $source['name']), 'color' => strtolower($source['color']),
                 'is_rt' => (bool) $source['is_rt'], 'start' => (int) $source['start'],
             ], array_values($config['sources']))];
     }

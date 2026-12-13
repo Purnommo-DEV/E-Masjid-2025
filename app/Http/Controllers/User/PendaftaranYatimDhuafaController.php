@@ -498,6 +498,7 @@ class PendaftaranYatimDhuafaController extends Controller
         $filters = $request->validate([
             'tahun' => ['nullable', 'integer', Rule::in($this->availableYears())],
             'sumber_informasi' => ['nullable', 'string', 'max:255'],
+            'source_id' => ['nullable', 'integer', 'min:1'],
             'kategori' => ['nullable', Rule::in(SantunanParticipation::CATEGORIES)],
             'rt' => ['nullable', 'string', 'max:5'],
             'rw' => ['nullable', 'string', 'max:5'],
@@ -533,7 +534,7 @@ class PendaftaranYatimDhuafaController extends Controller
         $query = SantunanParticipation::query()->forYear($year);
 
         return [
-            'sources' => (clone $query)->whereNotNull('sumber_informasi')->where('sumber_informasi', '!=', '')->distinct()->orderBy('sumber_informasi')->pluck('sumber_informasi')->all(),
+            'sources' => app(\App\Services\SantunanSourceInformationService::class)->grouped($year, false)->pluck('nama')->unique()->values()->all(),
             'categories' => (clone $query)->distinct()->pluck('kategori')->sortBy(fn ($value) => array_search($value, SantunanParticipation::CATEGORIES, true))->values()->all(),
             'rws' => (clone $query)->whereNotNull('rw')->where('rw', '!=', '')->distinct()->orderBy('rw')->pluck('rw')->all(),
             'rts' => (clone $query)->whereNotNull('rt')->where('rt', '!=', '')->distinct()->orderBy('rt')->pluck('rt')->all(),
@@ -579,6 +580,7 @@ class PendaftaranYatimDhuafaController extends Controller
             'nama_lengkap' => ['required', 'string', 'min:3', 'max:150'],
             'nama_panggilan' => ['nullable', 'string', 'max:60'],
             'sumber_informasi' => ['required', 'string', 'min:2', 'max:255'],
+            'source_id' => ['nullable', 'integer', 'min:1'],
             'tanggal_lahir' => ['nullable', 'date'],
             'umur' => ['nullable', 'integer', 'min:0', 'max:5000'],
             'umur_satuan' => ['nullable', Rule::in(['tahun', 'bulan', 'hari'])],
@@ -619,7 +621,7 @@ class PendaftaranYatimDhuafaController extends Controller
     private function participationData(array $data, string $personId, ?string $ipAddress): array
     {
         return collect($data)->only([
-            'tahun_program', 'kategori', 'sumber_informasi', 'umur', 'umur_satuan', 'alamat', 'rt', 'rw',
+            'tahun_program', 'kategori', 'sumber_informasi', 'source_id', 'umur', 'umur_satuan', 'alamat', 'rt', 'rw',
             'nama_rt', 'nama_orang_tua', 'pekerjaan_orang_tua', 'no_wa', 'catatan_tambahan',
         ])->all() + ['person_id' => $personId, 'ip_address' => $ipAddress];
     }

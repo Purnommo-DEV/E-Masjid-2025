@@ -12,7 +12,7 @@ class SantunanParticipationQueryService
 
     public function query(): Builder
     {
-        return SantunanParticipation::query()
+        $query = SantunanParticipation::query()
             ->join('santunan_persons', 'santunan_persons.id', '=', 'santunan_participations.person_id')
             ->select([
                 'santunan_participations.*',
@@ -21,6 +21,11 @@ class SantunanParticipationQueryService
                 'santunan_persons.tanggal_lahir',
                 'santunan_persons.jenis_kelamin',
             ]);
+        if (app(SantunanSourceIdentityService::class)->available()) {
+            $query->leftJoin('santunan_sources as source_identity', 'source_identity.id', '=', 'santunan_participations.source_id')
+                ->selectRaw('COALESCE(source_identity.name, santunan_participations.sumber_informasi) AS sumber_informasi');
+        }
+        return $query;
     }
 
     public function apply(Builder $query, array $filters, ?SantunanRamadhanAgeSetting $setting = null): Builder
@@ -31,7 +36,17 @@ class SantunanParticipationQueryService
             $query->whereNull('santunan_participations.verified_at');
         }
         $query->forYear((int) $filters['tahun'])
-            ->when($filters['sumber_informasi'] ?? null, fn (Builder $q, string $value) => $q->where('santunan_participations.sumber_informasi', $value))
+            ->when(($filters['source_id'] ?? null) || ($filters['sumber_informasi'] ?? null), function (Builder $q) use ($filters): void {
+                $identity = app(SantunanSourceIdentityService::class);
+                $source = $identity->find($filters['sumber_informasi'] ?? null, isset($filters['source_id']) ? (int) $filters['source_id'] : null);
+                if ($source) {
+                    $aliases = \Illuminate\Support\Facades\DB::table('santunan_source_aliases')->where('source_id', $source->id)->pluck('name')->all();
+                    $q->where(fn (Builder $inner) => $inner->where('santunan_participations.source_id', $source->id)
+                        ->orWhere(fn (Builder $legacy) => $legacy->whereNull('santunan_participations.source_id')
+                            ->whereIn(\Illuminate\Support\Facades\DB::raw('BINARY santunan_participations.sumber_informasi'), $aliases)));
+                } elseif ($filters['source_id'] ?? null) { $q->whereRaw('1=0'); }
+                else { $q->where('santunan_participations.sumber_informasi', $filters['sumber_informasi']); }
+            })
             ->when($filters['kategori'] ?? null, fn (Builder $q, string $value) => $q->where('santunan_participations.kategori', $value))
             ->when($filters['rt'] ?? null, fn (Builder $q, string $value) => $q->where('santunan_participations.rt', $value))
             ->when($filters['rw'] ?? null, fn (Builder $q, string $value) => $q->where('santunan_participations.rw', $value))
