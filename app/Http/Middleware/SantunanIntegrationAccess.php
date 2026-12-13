@@ -11,8 +11,16 @@ class SantunanIntegrationAccess
     {
         $expected = config('santunan_integration.token');
         $provided = $request->bearerToken();
+        $custom = $request->header('X-Santunan-Integration-Token');
+        $hasCustom = $request->headers->has('X-Santunan-Integration-Token');
+        $hasAuthorization = $request->headers->has('Authorization');
         $configured = is_string($expected) && strlen($expected) >= 32;
-        $matches = $configured && is_string($provided) && hash_equals($expected, $provided);
+        $bearerMatches = $configured && is_string($provided) && hash_equals($expected, $provided);
+        $customMatches = $configured && is_string($custom) && hash_equals($expected, $custom);
+        // When both transports are present, neither may override an invalid credential.
+        $matches = ($hasCustom || $hasAuthorization)
+            && (! $hasCustom || $customMatches)
+            && (! $hasAuthorization || $bearerMatches);
 
         if (config('santunan_integration.diagnostics') === true) {
             try {
@@ -27,8 +35,10 @@ class SantunanIntegrationAccess
                     'redirect_http_authorization_present' => $request->server->has('REDIRECT_HTTP_AUTHORIZATION'),
                     'bearer_token_present' => is_string($provided) && $provided !== '',
                     'bearer_token_length' => is_string($provided) ? strlen($provided) : 0,
+                    'custom_header_present' => $hasCustom,
                     'hash_equals_result' => $matches,
                     'config_cached' => app()->configurationIsCached(),
+                    'config_cache_custom_path' => app()->getCachedConfigPath() !== app()->bootstrapPath('cache/config.php'),
                 ]);
             } catch (\Throwable) {
                 // Diagnostic failure must not change authentication or expose logging errors.
