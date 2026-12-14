@@ -59,6 +59,17 @@ class SantunanCouponController extends Controller
         return response()->json($coupons->save($year, $config, (int) $data['revision'], (bool) $data['finalize'], (bool) $data['adjust'], $data['token'] ?? null));
     }
 
+    public function reset(Request $request, SantunanCouponService $coupons)
+    {
+        $year = $this->year($request);
+        $data = $request->validate([
+            'confirmation' => ['required', 'string', Rule::in(["RESET {$year}"])],
+            'reset_token' => ['required', 'string', 'size:64'],
+        ]);
+
+        return response()->json($coupons->reset($year, $data['reset_token']));
+    }
+
     public function export(Request $request, SantunanCouponExportService $exporter)
     {
         $year = $this->year($request);

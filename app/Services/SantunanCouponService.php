@@ -53,7 +53,9 @@ class SantunanCouponService
         return [
             'configuration' => array_merge($config, ['sources' => $sources]),
             'revision' => (int) ($setting?->revision ?? 0),
-            'preview_context' => $this->previewContext($year, $records, $issued, (bool) $setting?->finalized_at),
+            'has_saved_configuration' => $setting !== null,
+            'reset_token' => $this->resetToken($year, $setting, $issued),
+            'preview_context' => $this->previewContext($year, $records, $issued, (bool) $setting?->finalized_at, $setting?->id),
             'can_export' => (bool) $setting?->finalized_at && $issued->contains(fn ($coupon) => $records->has($coupon->participation_id)),
             'finalized_at' => $setting?->finalized_at,
             'changed' => $setting?->finalized_at && $setting->fingerprint !== $this->fingerprint($records),
@@ -64,13 +66,14 @@ class SantunanCouponService
         ];
     }
 
-    public function preview(int $year, array $config): array
+    public function preview(int $year, array $config, bool $newSetting = false): array
     {
         $this->sourceLabels = [];
         $config = $this->normalizeConfiguration($config);
         $records = $this->eligible($year);
         $issued = $this->issued($year);
-        $finalized = DB::table('santunan_coupon_settings')->where('tahun_program', $year)->whereNotNull('finalized_at')->exists();
+        $setting = DB::table('santunan_coupon_settings')->where('tahun_program', $year)->first();
+        $finalized = (bool) $setting?->finalized_at;
         $names = collect($config['sources'])->pluck('name');
         $required = $records->toBase()->map(fn ($record) => $this->source($record->sumber_informasi, $record->source_id))->merge($issued->pluck('source'))->unique();
         if ($required->diff($names)->isNotEmpty() || $names->duplicates()->isNotEmpty()) {
@@ -109,7 +112,7 @@ class SantunanCouponService
 
         $result = ['sources' => $sources, 'total' => count($rows), 'last' => $next - 1, 'append_only' => $finalized,
             'fingerprint' => $this->fingerprint($records), 'rows' => $rows];
-        $result['preview_context'] = $this->previewContext($year, $records, $issued, $finalized);
+        $result['preview_context'] = $this->previewContext($year, $records, $issued, $finalized, $newSetting ? null : $setting?->id);
         // Hash only normalized configuration and relevant data, not response structure or timestamps.
         $result['token'] = hash('sha256', json_encode([$config, $result['preview_context']]));
 
@@ -124,7 +127,7 @@ class SantunanCouponService
         $personIds = \App\Models\SantunanParticipation::forYear($year)->pluck('person_id')->unique()->sort()->values();
 
         return DB::transaction(function () use ($year, $config, $revision, $finalize, $adjust, $token, $personIds): array {
-            DB::table('santunan_coupon_settings')->insertOrIgnore(['tahun_program' => $year, 'configuration' => json_encode($config), 'created_at' => now(), 'updated_at' => now()]);
+            $newSetting = DB::table('santunan_coupon_settings')->insertOrIgnore(['tahun_program' => $year, 'configuration' => json_encode($config), 'created_at' => now(), 'updated_at' => now()]) > 0;
             $setting = DB::table('santunan_coupon_settings')->where('tahun_program', $year)->lockForUpdate()->first();
             if ((int) $setting->revision !== $revision) {
                 throw ValidationException::withMessages(['revision' => 'Pengaturan telah diubah. Muat ulang sebelum melanjutkan.']);
@@ -136,7 +139,7 @@ class SantunanCouponService
             \App\Models\SantunanPerson::whereIn('id', $personIds)->orderBy('id')->lockForUpdate()->get();
             \App\Models\SantunanParticipation::forYear($year)->orderBy('id')->lockForUpdate()->get();
             \App\Models\SantunanRamadhanAgeSetting::where('tahun_program', $year)->lockForUpdate()->first();
-            $preview = $this->preview($year, $config);
+            $preview = $this->preview($year, $config, $newSetting);
             if ($finalize && (! $token || ! hash_equals($preview['token'], $token))) {
                 throw ValidationException::withMessages(['token' => 'Konfigurasi atau data penerima berubah sejak preview. Klik Preview untuk melihat perubahan sebelum menyimpan.']);
             }
@@ -156,6 +159,35 @@ class SantunanCouponService
 
             return $this->state($year);
         }, 3);
+    }
+
+    public function reset(int $year, string $token): array
+    {
+        return DB::transaction(function () use ($year, $token): array {
+            // Same lock order as save: annual settings first, then issued coupons.
+            $setting = DB::table('santunan_coupon_settings')->where('tahun_program', $year)->lockForUpdate()->first();
+            $coupons = DB::table('santunan_coupons')->where('tahun_program', $year)->orderBy('number')->lockForUpdate()->get();
+            if (! $setting && $coupons->isEmpty()) {
+                $this->fail('Tidak ada draft atau kupon tersimpan untuk direset. Muat ulang pengaturan.');
+            }
+            if (! hash_equals($this->resetToken($year, $setting, $coupons), $token)) {
+                $this->fail('Data kupon berubah sejak modal dimuat. Muat ulang sebelum mengonfirmasi reset kembali.');
+            }
+            $deleted = [
+                'coupons' => DB::table('santunan_coupons')->where('tahun_program', $year)->delete(),
+                'settings' => DB::table('santunan_coupon_settings')->where('tahun_program', $year)->delete(),
+            ];
+
+            return ['message' => "Nomor kupon tahun {$year} berhasil direset. Penomoran kembali mulai dari 1.",
+                'deleted' => $deleted, 'state' => $this->state($year)];
+        }, 3);
+    }
+
+    private function resetToken(int $year, ?object $setting, Collection $coupons): string
+    {
+        return hash('sha256', json_encode([$year, $setting?->id, $setting?->revision, $setting?->configuration,
+            $coupons->sortBy('number')->map(fn ($coupon) => [(int) $coupon->id, (int) $coupon->number, (int) $coupon->participation_id])->values()->all(),
+        ]));
     }
 
     public function active(int $year): array
@@ -227,9 +259,9 @@ class SantunanCouponService
             ], array_values($config['sources']))];
     }
 
-    private function previewContext(int $year, Collection $records, Collection $issued, bool $finalized): string
+    private function previewContext(int $year, Collection $records, Collection $issued, bool $finalized, ?int $settingId): string
     {
-        return hash('sha256', json_encode([$year, $finalized, $this->fingerprint($records),
+        return hash('sha256', json_encode([$year, $finalized, $settingId, $this->fingerprint($records),
             $issued->sortBy('number')->map(fn ($coupon) => [
                 (int) $coupon->participation_id, (int) $coupon->number, $coupon->source, $coupon->region, (int) $coupon->ordinal,
             ])->values()->all(),
