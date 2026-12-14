@@ -20,14 +20,17 @@
             <p id="couponPreviewStatus" class="mt-2 text-xs text-slate-500">Preview diperlukan untuk menyimpan nomor. Export kupon final dapat langsung digunakan.</p>
         </div>
         <footer class="coupon-footer">
-            @if(auth()->user()?->hasAnyRole(['SuperAdmin', 'Admin Masjid']))
-                <button id="couponReset" type="button" hidden class="coupon-danger">Reset Nomor Kupon</button>
-            @endif
+            <button id="couponReset" type="button" hidden class="coupon-danger">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6m4-6v6"/></svg>
+                <span>Reset Kupon</span>
+            </button>
+            <div class="coupon-footer-actions">
             <button id="couponAdjust" type="button" hidden class="coupon-secondary">Penyesuaian</button>
             <button id="couponPreview" type="button" class="rounded-lg border border-emerald-600 px-3 py-2 text-sm font-semibold text-emerald-800">Preview</button>
             <button id="couponDraft" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm">Simpan draft</button>
             <button id="couponFinalize" type="button" class="coupon-primary">Finalisasi</button>
             <button id="couponExport" type="button" hidden class="coupon-primary">Export Daftar Nomor Kupon</button>
+            </div>
         </footer>
     </div>
 </dialog>
@@ -36,7 +39,8 @@
     #couponDialog::backdrop { background:rgb(15 23 42 / .5); }
     .coupon-shell { display:flex; flex-direction:column; height:100%; min-height:0; }
     .coupon-header,.coupon-footer { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; padding:16px; flex-shrink:0; background:white; }
-    .coupon-header { border-bottom:1px solid #e2e8f0; } .coupon-footer { border-top:1px solid #e2e8f0; justify-content:flex-end; box-shadow:0 -4px 16px rgb(15 23 42 / .04); position:relative; z-index:1; }
+    .coupon-header { border-bottom:1px solid #e2e8f0; } .coupon-footer { display:grid; grid-template-columns:auto minmax(0,1fr); border-top:1px solid #e2e8f0; box-shadow:0 -4px 16px rgb(15 23 42 / .04); position:relative; z-index:1; }
+    .coupon-footer-actions { grid-column:2; display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:8px; min-width:0; }
     .coupon-body { padding:20px; overflow:auto; flex:1 1 auto; min-height:0; }
     .coupon-source { display:grid; grid-template-columns:70px minmax(150px,1fr) 90px 110px minmax(140px,1fr); gap:12px; align-items:center; border:1px solid #e2e8f0; border-radius:12px; padding:14px; font-size:13px; }
     #couponDialog[data-finalized="false"][data-mode="automatic"] .coupon-source { grid-template-columns:70px minmax(150px,1fr) 90px minmax(140px,1fr); }
@@ -50,14 +54,14 @@
     .coupon-range-label,.coupon-addition { display:block; font-size:11px; color:#64748b; }
     #couponDialog .coupon-primary { background:#047857; color:white; border:1px solid #047857; border-radius:10px; padding:11px 16px; font-size:14px; font-weight:700; }
     #couponDialog .coupon-secondary { background:white; color:#475569; border:1px solid #cbd5e1; border-radius:10px; padding:10px 14px; font-size:13px; }
-    #couponDialog .coupon-danger { background:#fff1f2; color:#be123c; border:1px solid #fda4af; border-radius:10px; padding:10px 14px; font-size:13px; margin-right:auto; }
+    #couponDialog .coupon-danger { display:inline-flex; align-items:center; gap:7px; justify-self:start; background:white; color:#be123c; border:1px solid #e11d48; border-radius:10px; padding:10px 14px; font-size:13px; }
     #couponDialog .coupon-danger:hover:not(:disabled) { background:#ffe4e6; border-color:#e11d48; }
     #couponDialog[data-finalized="true"] #couponFinalize { background:white; color:#475569; border-color:#cbd5e1; }
     #couponDialog [hidden], #couponDialog[data-finalized="true"] .coupon-draft-only,
     #couponDialog[data-finalized="true"]:not([data-adjusting="true"]) .coupon-edit-only { display:none !important; }
     #couponDialog:not([data-finalized="true"]) .coupon-read-only, #couponDialog[data-adjusting="true"] .coupon-read-only { display:none; }
     #couponDialog button:disabled { opacity:.45; cursor:not-allowed; }
-    @media(max-width:640px) { .coupon-body { padding:12px; } .coupon-source { grid-template-columns:65px minmax(100px,1fr) 65px; gap:8px; padding:10px; } #couponDialog[data-finalized="true"]:not([data-adjusting="true"]) .coupon-source { grid-template-columns:minmax(120px,1fr) 65px; } .coupon-range-box { grid-column:1 / -1; } .coupon-footer { padding:12px; } .coupon-footer button { flex:1 1 40%; } #couponExport { flex-basis:100%; } }
+    @media(max-width:640px) { .coupon-body { padding:12px; } .coupon-source { grid-template-columns:65px minmax(100px,1fr) 65px; gap:8px; padding:10px; } #couponDialog[data-finalized="true"]:not([data-adjusting="true"]) .coupon-source { grid-template-columns:minmax(120px,1fr) 65px; } .coupon-range-box { grid-column:1 / -1; } .coupon-footer { padding:12px; grid-template-columns:minmax(0,1fr); } .coupon-footer-actions { grid-column:1; } .coupon-footer-actions button { flex:1 1 40%; } #couponExport { flex-basis:100%; } }
     @media(max-width:640px) { #couponDialog[data-finalized="true"][data-adjusting="true"] .coupon-source { grid-template-columns:65px minmax(100px,1fr) 65px; } }
     @media(max-width:640px) { #couponDialog[data-finalized="false"][data-mode="automatic"] .coupon-source { grid-template-columns:65px minmax(100px,1fr) 65px; } }
 </style>
@@ -83,7 +87,7 @@ document.addEventListener('DOMContentLoaded', () => {
         dialog.querySelectorAll('button,input,select').forEach(element => element.disabled = busy || !state);
         byId('closeCoupons').disabled = false; byId('reloadCoupons').disabled = busy;
         if (!state) return;
-        if (byId('couponReset')) byId('couponReset').hidden = !state.has_saved_configuration && state.issued === 0;
+        byId('couponReset').hidden = !state.can_reset || !(state.has_saved_configuration || state.finalized_at || Number(state.issued) > 0);
         const finalized = !!state.finalized_at;
         dialog.dataset.finalized = String(finalized); dialog.dataset.adjusting = String(adjusting);
         dialog.dataset.mode = byId('couponMode').value;
