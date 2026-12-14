@@ -9,7 +9,7 @@ use Illuminate\Validation\ValidationException;
 class SantunanCouponService
 {
     private array $sourceLabels = [];
-    public function __construct(private readonly SantunanParticipationQueryService $queries, private readonly SantunanAgeValidationService $ages) {}
+    public function __construct(private readonly SantunanParticipationQueryService $queries, private readonly SantunanAgeValidationService $ages, private readonly SantunanCouponRegionService $regions) {}
 
     public function eligible(int $year): Collection
     {
@@ -38,7 +38,19 @@ class SantunanCouponService
             }
         }
         $sources = collect($config['sources'])->map(function ($source) use ($records, $issued): array {
-            $source['count'] = $records->filter(fn ($record) => $this->source($record->sumber_informasi, $record->source_id) === $source['name'])->count();
+            $sourceRecords = $records->filter(fn ($record) => $this->source($record->sumber_informasi, $record->source_id) === $source['name']);
+            $source['count'] = $sourceRecords->count();
+            $regionLabels = $sourceRecords->toBase()->map(fn ($record) => $this->regions->label($record));
+            $source['region_count'] = $regionLabels->filter()->unique()->count();
+            $source['unresolved_region_count'] = $regionLabels->filter(fn ($region) => $region === null)->count();
+            $source['snapshot_grouping_mismatch'] = $issued->where('source', $source['name'])
+                ->filter(fn ($coupon) => $records->has($coupon->participation_id)
+                    && $coupon->region !== ($source['is_rt'] ? $this->regions->label($records->get($coupon->participation_id)) : null))->count();
+            $activeCoupons = $issued->where('source', $source['name'])->filter(fn ($coupon) => $records->has($coupon->participation_id));
+            $byParticipant = $activeCoupons->keyBy('participation_id');
+            $exportOrder = $this->regions->sorted($activeCoupons->map(fn ($coupon) => $records->get($coupon->participation_id)), $source['is_rt'])
+                ->map(fn ($record) => (int) $byParticipant->get($record->id)->number)->values();
+            $source['number_order_mismatch'] = $exportOrder->all() !== $exportOrder->sort()->values()->all();
             $numbers = $issued->where('source', $source['name'])->pluck('number');
             $source['issued_count'] = $numbers->count();
             $source['issued_range'] = $this->ranges($numbers);
@@ -90,31 +102,34 @@ class SantunanCouponService
                 $this->fail('Rentang harus berkesinambungan sesuai urutan sumber, tanpa duplikasi, overlap, atau celah.');
             }
             $ordinal = (int) ($issued->where('source', $source['name'])->max('ordinal') ?? 0);
-            $group = $group->sort(function ($a, $b) use ($source): int {
-                $region = $source['is_rt'] ? strnatcasecmp($this->sortRegion($a), $this->sortRegion($b)) : 0;
-
-                return $region ?: (strnatcasecmp($a->nama_lengkap, $b->nama_lengkap) ?: ($a->id <=> $b->id));
-            });
-            foreach ($group as $record) {
-                if ($next > 1000000000) {
-                    $this->fail('Nomor kupon terakhir melewati batas 1.000.000.000.');
+            $groupPlan = [];
+            // Finish source -> numeric RW/RT -> name ordering before assigning any number.
+            foreach ($this->regions->groups($group, $source['is_rt']) as $region => $recipients) {
+                $groupStart = $next;
+                foreach ($recipients as $record) {
+                    if ($next > 1000000000) {
+                        $this->fail('Nomor kupon terakhir melewati batas 1.000.000.000.');
+                    }
+                    $rows[] = ['tahun_program' => $year, 'participation_id' => $record->id, 'number' => $next++,
+                        'source' => $source['name'], 'region' => $source['is_rt'] && $region !== '' ? $region : null, 'ordinal' => ++$ordinal];
+                    if (app(SantunanSourceIdentityService::class)->available()) {
+                        $rows[array_key_last($rows)]['source_id'] = app(SantunanSourceIdentityService::class)->find($record->sumber_informasi, $record->source_id)?->id;
+                    }
                 }
-                $rows[] = ['tahun_program' => $year, 'participation_id' => $record->id, 'number' => $next++,
-                    'source' => $source['name'], 'region' => $source['is_rt'] && filled($record->rt) && filled($record->rw)
-                        ? 'RT '.$record->rt.' / RW '.$record->rw : null, 'ordinal' => ++$ordinal];
-                if (app(SantunanSourceIdentityService::class)->available()) {
-                    $rows[array_key_last($rows)]['source_id'] = app(SantunanSourceIdentityService::class)->find($record->sumber_informasi, $record->source_id)?->id;
-                }
+                $groupPlan[] = ['region' => $region !== '' ? $region : null, 'count' => $recipients->count(), 'start' => $groupStart, 'end' => $next - 1];
             }
-            $sources[] = ['name' => $source['name'], 'count' => $group->count(), 'start' => $group->isEmpty() ? null : $start,
-                'end' => $group->isEmpty() ? null : $next - 1];
+            $regions = $group->toBase()->map(fn ($record) => $this->regions->label($record));
+            $sources[] = ['name' => $source['name'], 'is_rt' => $source['is_rt'], 'count' => $group->count(), 'start' => $group->isEmpty() ? null : $start,
+                'end' => $group->isEmpty() ? null : $next - 1, 'region_count' => $regions->filter()->unique()->count(),
+                'unresolved_region_count' => $regions->filter(fn ($region) => $region === null)->count(), 'groups' => $groupPlan];
         }
 
         $result = ['sources' => $sources, 'total' => count($rows), 'last' => $next - 1, 'append_only' => $finalized,
             'fingerprint' => $this->fingerprint($records), 'rows' => $rows];
         $result['preview_context'] = $this->previewContext($year, $records, $issued, $finalized, $newSetting ? null : $setting?->id);
-        // Hash only normalized configuration and relevant data, not response structure or timestamps.
-        $result['token'] = hash('sha256', json_encode([$config, $result['preview_context']]));
+        // The confirmed token also binds the exact participant/number/group assignment.
+        $plan = array_map(fn ($row) => [$row['participation_id'], $row['number'], $row['source'], $row['region'], $row['ordinal']], $rows);
+        $result['token'] = hash('sha256', json_encode([$config, $result['preview_context'], $plan]));
 
         return $result;
     }
@@ -247,16 +262,12 @@ class SantunanCouponService
         });
     }
 
-    private function sortRegion($record): string
-    {
-        return filled($record->rt) && filled($record->rw) ? sprintf('%010d/%010d', (int) $record->rw, (int) $record->rt) : 'zz';
-    }
-
     private function fingerprint(Collection $records): string
     {
         return hash('sha256', $records->sortKeys()->map(fn ($record) => [
             $record->id, $record->sumber_informasi, $record->rt, $record->rw, $record->nama_lengkap,
             $record->tanggal_lahir?->format('Y-m-d'), $record->jenis_kelamin, $record->nama_orang_tua, $record->alamat,
+            $record->nama_rt, $this->regions->label($record),
         ])->values()->toJson());
     }
 

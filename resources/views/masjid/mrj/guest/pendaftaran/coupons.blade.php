@@ -14,7 +14,7 @@
                 <label class="coupon-draft-only text-sm">Nomor awal<input id="couponStart" type="number" min="1" max="1000000000" value="1" class="mt-1 block w-36 rounded-lg border border-slate-300 p-2"></label>
                 <button id="reloadCoupons" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm">Muat ulang</button>
             </div>
-            <p id="couponAdjustmentNote" class="mb-3 hidden rounded-lg bg-amber-50 p-3 text-xs text-amber-900">Penyesuaian mempertahankan nomor, sumber, kelompok RT, dan nomor urut yang sudah terbit. Penerima baru ditambahkan setelah nomor terakhir. Nomor tidak valid tetap dicadangkan. Perubahan urutan/warna hanya diterapkan melalui penyesuaian eksplisit.</p>
+            <p id="couponAdjustmentNote" class="mb-3 hidden rounded-lg bg-amber-50 p-3 text-xs text-amber-900">Penyesuaian mempertahankan nomor kupon dan snapshot lama. Opsi grouping RT/RW, warna, dan urutan sumber harus disimpan melalui penyesuaian ini agar diterapkan pada export. Peserta baru ditambahkan setelah nomor terakhir. Jika nomor final lama belum mengikuti urutan RT/nama, diperlukan reset dan finalisasi ulang untuk menyelaraskan nomornya; tidak ada renumber otomatis.</p>
             <div id="couponSources" class="space-y-2"></div>
             <p id="couponTotals" class="mt-3 text-sm font-bold"></p>
             <p id="couponPreviewStatus" class="mt-2 text-xs text-slate-500">Preview diperlukan untuk menyimpan nomor. Export kupon final dapat langsung digunakan.</p>
@@ -170,8 +170,11 @@ document.addEventListener('DOMContentLoaded', () => {
             count.textContent = state.finalized_at ? `${source.issued_count} kupon final · ${source.active_count} valid · +${source.pending_count} peserta baru` : `${source.count} penerima`;
             const checkLabel = document.createElement('label'); checkLabel.className = 'coupon-edit-only text-xs';
             const check = document.createElement('input'); check.type = 'checkbox'; check.checked = source.is_rt;
-            check.onchange = () => { source.is_rt = check.checked; invalidate(); };
-            checkLabel.append(check, ' Kelompokkan RT/RW'); label.append(title, count, checkLabel);
+            const groupingHint = document.createElement('div'); groupingHint.className = 'coupon-grouping-hint mt-1 text-xs text-slate-500';
+            check.onchange = () => { source.is_rt = check.checked; invalidate(); groupingHint.textContent = groupingDescription(source); };
+            checkLabel.append(check, ' Kelompokkan RT/RW');
+            groupingHint.textContent = groupingDescription(source);
+            label.append(title, count, checkLabel, groupingHint);
             const colorLabel = document.createElement('label'); colorLabel.className = 'coupon-color';
             const colorTitle = document.createElement('span'); colorTitle.textContent = 'Warna sumber';
             const swatch = document.createElement('span'); swatch.className = 'coupon-swatch coupon-read-only'; swatch.style.backgroundColor = source.color;
@@ -190,6 +193,17 @@ document.addEventListener('DOMContentLoaded', () => {
             card.append(order, label, colorLabel, numberLabel, rangeBox); container.append(card);
         });
         localPreview();
+    }
+    function groupingDescription(source) {
+        let message = `Grouping RT/RW: ${source.is_rt ? 'aktif' : 'nonaktif'} · ${source.region_count || 0} kelompok teridentifikasi · ${source.unresolved_region_count || 0} tanpa RT/RW jelas.`;
+        if (!source.is_rt && source.region_count > 0) message += state.finalized_at
+            ? ' Aktifkan melalui Penyesuaian, lalu konfirmasi simpan agar export dikelompokkan.'
+            : ' Centang Kelompokkan RT/RW sebelum menyimpan/finalisasi untuk memisahkan kelompok.';
+        const saved = state.configuration.sources.find(item => item.name === source.name);
+        if (state.finalized_at && (source.number_order_mismatch || source.snapshot_grouping_mismatch > 0 || (source.issued_count > 0 && saved?.is_rt !== source.is_rt))) {
+            message += ' Urutan nomor atau snapshot final berbeda dari urutan grouping ini. Nomor lama tetap; reset dan finalisasi ulang diperlukan agar nomor mengikuti urutan grup baru.';
+        }
+        return message;
     }
     function apply(result) {
         state = result; sources = result.configuration.sources.map(source => ({...source}));
@@ -253,8 +267,15 @@ document.addEventListener('DOMContentLoaded', () => {
             if (state.finalized_at) card.querySelector('.coupon-addition').textContent = `Preview tambahan: ${row.count ? row.start+'–'+row.end : 'tidak ada'}`;
             else {
                 source.count = row.count;
+                source.region_count = row.region_count;
+                source.unresolved_region_count = row.unresolved_region_count;
                 card.querySelector('.coupon-source-count').textContent = `${row.count} penerima`;
+                card.querySelector('.coupon-grouping-hint').textContent = groupingDescription(source);
                 card.querySelector('.coupon-range').textContent = row.count ? row.start+'–'+row.end : '—';
+            }
+            if (row.is_rt && row.groups?.length) {
+                const ranges = row.groups.map(group => `${group.region || 'RT/RW belum jelas'}: ${group.start}–${group.end} (${group.count} anak)`).join(' · ');
+                card.querySelector('.coupon-addition').textContent = `${state.finalized_at ? 'Preview tambahan per RT' : 'Preview nomor per RT'}: ${ranges}`;
             }
         });
         if (!state.finalized_at) { state.total = preview.total; localPreview(); }
@@ -267,9 +288,10 @@ document.addEventListener('DOMContentLoaded', () => {
         if (finalize && !hasPreview()) await preparePreview(data);
         // Freeze the exact configuration and token together through confirmation and submission.
         const saveData = {...data, revision: state.revision, finalize, adjust: !!state.finalized_at, token: finalize ? previewState.token : null};
-        const summary = finalize ? `${previewState.result.total} ${state.finalized_at ? 'kupon tambahan' : 'kupon'}; nomor terakhir ${previewState.result.last}. ` : '';
+        const groupedSources = data.sources.filter(source => source.is_rt).map(source => source.name).join(', ') || 'tidak ada';
+        const summary = (finalize ? `${previewState.result.total} ${state.finalized_at ? 'kupon tambahan' : 'kupon'}; nomor terakhir ${previewState.result.last}. ` : '') + `Grouping RT/RW aktif: ${groupedSources}. `;
         const confirmed = await Swal.fire({ title: finalize ? (state.finalized_at ? 'Konfirmasi penyesuaian kupon?' : 'Finalisasi nomor kupon?') : 'Simpan draft?',
-            text: summary + (state.finalized_at ? 'Nomor terbit dipertahankan. Peserta baru mendapat nomor setelah nomor terakhir; warna dan urutan sumber disimpan sesuai pengaturan ini.' : 'Pastikan tahun, urutan sumber, pengelompokan RT/RW, dan rentang nomor sudah benar.'),
+            text: summary + (state.finalized_at ? 'Nomor terbit dipertahankan. Peserta baru mendapat nomor setelah nomor terakhir; grouping RT/RW, warna dan urutan sumber disimpan sesuai pengaturan ini.' : 'Pastikan tahun, urutan sumber, pengelompokan RT/RW, dan rentang nomor sudah benar.'),
             icon: 'question', showCancelButton: true, confirmButtonText: 'Ya, simpan', cancelButtonText: 'Batal', target: dialog, heightAuto: false, returnFocus: false });
         if (!confirmed.isConfirmed) return;
         try {
