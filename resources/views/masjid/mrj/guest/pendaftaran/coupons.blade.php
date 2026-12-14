@@ -20,6 +20,9 @@
             <p id="couponPreviewStatus" class="mt-2 text-xs text-slate-500">Preview diperlukan untuk menyimpan nomor. Export kupon final dapat langsung digunakan.</p>
         </div>
         <footer class="coupon-footer">
+            @if(auth()->user()?->hasAnyRole(['SuperAdmin', 'Admin Masjid']))
+                <button id="couponReset" type="button" hidden class="coupon-danger">Reset Nomor Kupon</button>
+            @endif
             <button id="couponAdjust" type="button" hidden class="coupon-secondary">Penyesuaian</button>
             <button id="couponPreview" type="button" class="rounded-lg border border-emerald-600 px-3 py-2 text-sm font-semibold text-emerald-800">Preview</button>
             <button id="couponDraft" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm">Simpan draft</button>
@@ -46,6 +49,8 @@
     .coupon-range-label,.coupon-addition { display:block; font-size:11px; color:#64748b; }
     #couponDialog .coupon-primary { background:#047857; color:white; border:1px solid #047857; border-radius:10px; padding:11px 16px; font-size:14px; font-weight:700; }
     #couponDialog .coupon-secondary { background:white; color:#475569; border:1px solid #cbd5e1; border-radius:10px; padding:10px 14px; font-size:13px; }
+    #couponDialog .coupon-danger { background:#fff1f2; color:#be123c; border:1px solid #fda4af; border-radius:10px; padding:10px 14px; font-size:13px; margin-right:auto; }
+    #couponDialog .coupon-danger:hover:not(:disabled) { background:#ffe4e6; border-color:#e11d48; }
     #couponDialog[data-finalized="true"] #couponFinalize { background:white; color:#475569; border-color:#cbd5e1; }
     #couponDialog [hidden], #couponDialog[data-finalized="true"] .coupon-draft-only,
     #couponDialog[data-finalized="true"]:not([data-adjusting="true"]) .coupon-edit-only { display:none !important; }
@@ -60,7 +65,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const byId = id => document.getElementById(id);
     const dialog = byId('couponDialog');
     let state = null, sources = [], year = null, previewState = null, busy = false, adjusting = false;
-    const urls = { index: @json(route('santunan-ramadhan.coupons.index')), preview: @json(route('santunan-ramadhan.coupons.preview')), save: @json(route('santunan-ramadhan.coupons.save')), export: @json(route('santunan-ramadhan.coupons.export')) };
+    const urls = { index: @json(route('santunan-ramadhan.coupons.index')), preview: @json(route('santunan-ramadhan.coupons.preview')), save: @json(route('santunan-ramadhan.coupons.save')), export: @json(route('santunan-ramadhan.coupons.export')), reset: @json(route('santunan-ramadhan.coupons.reset')) };
     const error = message => { byId('couponError').textContent = message || ''; byId('couponError').classList.toggle('hidden', !message); };
     const configurationKey = data => JSON.stringify({tahun_program: Number(data.tahun_program), mode: data.mode, start: Number(data.start),
         sources: data.sources.map(source => ({name: source.name, color: source.color.toLowerCase(), is_rt: !!source.is_rt, start: Number(source.start)}))});
@@ -75,6 +80,7 @@ document.addEventListener('DOMContentLoaded', () => {
         dialog.querySelectorAll('button,input,select').forEach(element => element.disabled = busy || !state);
         byId('closeCoupons').disabled = false; byId('reloadCoupons').disabled = busy;
         if (!state) return;
+        if (byId('couponReset')) byId('couponReset').hidden = !state.has_saved_configuration && state.issued === 0;
         const finalized = !!state.finalized_at;
         dialog.dataset.finalized = String(finalized); dialog.dataset.adjusting = String(adjusting);
         byId('couponDraft').hidden = finalized;
@@ -237,6 +243,32 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     byId('couponDraft').onclick = () => save(false);
     byId('couponFinalize').onclick = () => save(true);
+    if (byId('couponReset')) byId('couponReset').onclick = () => run(async () => {
+        const resetYear = year;
+        const phrase = `RESET ${resetYear}`;
+        const resetToken = state.reset_token;
+        const confirmed = await Swal.fire({
+            title: `Reset nomor kupon tahun ${resetYear}?`,
+            text: `Seluruh draft, konfigurasi, dan nomor kupon tahun ${resetYear} akan dihapus. Data peserta, verifikasi, RT/RW, sumber informasi, dan tahun lainnya tetap dipertahankan. Ketik ${phrase} untuk melanjutkan.`,
+            icon: 'warning', input: 'text', inputLabel: `Ketik ${phrase}`, inputPlaceholder: phrase,
+            inputAttributes: { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' },
+            inputValidator: value => value === phrase ? undefined : `Konfirmasi harus tepat: ${phrase}`,
+            showCancelButton: true, confirmButtonText: 'Reset nomor kupon', cancelButtonText: 'Batal',
+            confirmButtonColor: '#be123c', target: dialog, heightAuto: false, returnFocus: false,
+        });
+        if (!confirmed.isConfirmed) return;
+        try {
+            const result = await request(urls.reset, {tahun_program: resetYear, confirmation: confirmed.value, reset_token: resetToken});
+            previewState = null;
+            adjusting = false;
+            apply(result.state);
+            byId('couponPreviewStatus').textContent = 'Reset berhasil. Mulai pengaturan baru dari nomor 1; preview lama sudah dibatalkan.';
+            await Swal.fire({icon: 'success', title: 'Reset berhasil', text: result.message, target: dialog, heightAuto: false, returnFocus: false});
+        } catch (failure) {
+            await Swal.fire({icon: 'error', title: 'Reset gagal', text: failure.message, target: dialog, heightAuto: false, returnFocus: false});
+            throw failure;
+        }
+    });
     byId('couponExport').onclick = () => run(async () => {
         const response = await fetch(urls.export, {method:'POST', headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-TOKEN':@json(csrf_token())}, body: JSON.stringify({tahun_program:year})});
         const contentType = response.headers.get('Content-Type') || '';
