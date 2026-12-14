@@ -247,7 +247,9 @@ Route::prefix('santunan-ramadhan')->name('santunan-ramadhan.')->group(function (
     Route::post('/coupons/preview', [\App\Http\Controllers\User\SantunanCouponController::class, 'preview'])->name('coupons.preview');
     Route::post('/coupons/save', [\App\Http\Controllers\User\SantunanCouponController::class, 'save'])->middleware('throttle:10,1')->name('coupons.save');
     Route::post('/coupons/reset', [\App\Http\Controllers\User\SantunanCouponController::class, 'reset'])
-        ->middleware(['auth', 'role:SuperAdmin|Admin Masjid', 'throttle:5,1'])->name('coupons.reset');
+        ->middleware('throttle:5,1')->name('coupons.reset');
+    Route::get('/coupons/reset-state', [\App\Http\Controllers\User\SantunanCouponController::class, 'resetState'])
+        ->name('coupons.reset-state');
     Route::post('/coupons/export', [\App\Http\Controllers\User\SantunanCouponController::class, 'export'])->name('coupons.export');
     Route::get('/', [PendaftaranYatimDhuafaController::class, 'indexPublik'])->name('index');
     Route::get('/daftar-anak-yatim-dhuafa', [PendaftaranYatimDhuafaController::class, 'index'])->name('form');

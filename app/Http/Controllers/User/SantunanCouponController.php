@@ -36,7 +36,8 @@ class SantunanCouponController extends Controller
 
     public function index(Request $request, SantunanCouponService $coupons)
     {
-        return response()->json($this->withResetAccess($request, $coupons->state($this->year($request))));
+        return response()->json($coupons->state($this->year($request)))
+            ->header('Cache-Control', 'private, no-store');
     }
 
     public function preview(Request $request, SantunanCouponService $coupons)
@@ -56,7 +57,13 @@ class SantunanCouponController extends Controller
             'adjust' => ['required', 'boolean'], 'token' => ['nullable', 'string', 'size:64'],
         ]);
 
-        return response()->json($this->withResetAccess($request, $coupons->save($year, $config, (int) $data['revision'], (bool) $data['finalize'], (bool) $data['adjust'], $data['token'] ?? null)));
+        return response()->json($coupons->save($year, $config, (int) $data['revision'], (bool) $data['finalize'], (bool) $data['adjust'], $data['token'] ?? null));
+    }
+
+    public function resetState(Request $request, SantunanCouponService $coupons)
+    {
+        return response()->json($coupons->resetState($this->year($request)))
+            ->header('Cache-Control', 'private, no-store');
     }
 
     public function reset(Request $request, SantunanCouponService $coupons)
@@ -68,16 +75,8 @@ class SantunanCouponController extends Controller
         ]);
 
         $result = $coupons->reset($year, $data['reset_token']);
-        $result['state'] = $this->withResetAccess($request, $result['state']);
 
         return response()->json($result);
-    }
-
-    private function withResetAccess(Request $request, array $state): array
-    {
-        $state['can_reset'] = (bool) $request->user()?->hasAnyRole(['SuperAdmin', 'Admin Masjid']);
-
-        return $state;
     }
 
     public function export(Request $request, SantunanCouponExportService $exporter)

@@ -20,10 +20,12 @@
             <p id="couponPreviewStatus" class="mt-2 text-xs text-slate-500">Preview diperlukan untuk menyimpan nomor. Export kupon final dapat langsung digunakan.</p>
         </div>
         <footer class="coupon-footer">
+            <div class="coupon-reset-actions">
             <button id="couponReset" type="button" hidden class="coupon-danger">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6m4-6v6"/></svg>
                 <span>Reset Kupon</span>
             </button>
+            </div>
             <div class="coupon-footer-actions">
             <button id="couponAdjust" type="button" hidden class="coupon-secondary">Penyesuaian</button>
             <button id="couponPreview" type="button" class="rounded-lg border border-emerald-600 px-3 py-2 text-sm font-semibold text-emerald-800">Preview</button>
@@ -41,6 +43,7 @@
     .coupon-header,.coupon-footer { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; padding:16px; flex-shrink:0; background:white; }
     .coupon-header { border-bottom:1px solid #e2e8f0; } .coupon-footer { display:grid; grid-template-columns:auto minmax(0,1fr); border-top:1px solid #e2e8f0; box-shadow:0 -4px 16px rgb(15 23 42 / .04); position:relative; z-index:1; }
     .coupon-footer-actions { grid-column:2; display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:8px; min-width:0; }
+    .coupon-reset-actions { grid-column:1; min-width:0; }
     .coupon-body { padding:20px; overflow:auto; flex:1 1 auto; min-height:0; }
     .coupon-source { display:grid; grid-template-columns:70px minmax(150px,1fr) 90px 110px minmax(140px,1fr); gap:12px; align-items:center; border:1px solid #e2e8f0; border-radius:12px; padding:14px; font-size:13px; }
     #couponDialog[data-finalized="false"][data-mode="automatic"] .coupon-source { grid-template-columns:70px minmax(150px,1fr) 90px minmax(140px,1fr); }
@@ -70,8 +73,8 @@
 document.addEventListener('DOMContentLoaded', () => {
     const byId = id => document.getElementById(id);
     const dialog = byId('couponDialog');
-    let state = null, sources = [], year = null, previewState = null, busy = false, adjusting = false, numberingMode = null;
-    const urls = { index: @json(route('santunan-ramadhan.coupons.index')), preview: @json(route('santunan-ramadhan.coupons.preview')), save: @json(route('santunan-ramadhan.coupons.save')), export: @json(route('santunan-ramadhan.coupons.export')), reset: @json(route('santunan-ramadhan.coupons.reset')) };
+    let state = null, sources = [], year = null, previewState = null, busy = false, adjusting = false, numberingMode = null, resetState = null;
+    const urls = { index: @json(route('santunan-ramadhan.coupons.index')), preview: @json(route('santunan-ramadhan.coupons.preview')), save: @json(route('santunan-ramadhan.coupons.save')), export: @json(route('santunan-ramadhan.coupons.export')), reset: @json(route('santunan-ramadhan.coupons.reset')), resetState: @json(route('santunan-ramadhan.coupons.reset-state')) };
     const error = message => { byId('couponError').textContent = message || ''; byId('couponError').classList.toggle('hidden', !message); };
     const configurationKey = data => JSON.stringify({tahun_program: Number(data.tahun_program), mode: data.mode, start: Number(data.start),
         sources: data.sources.map(source => ({name: source.name, color: source.color.toLowerCase(), is_rt: !!source.is_rt, start: Number(source.start)}))});
@@ -86,8 +89,9 @@ document.addEventListener('DOMContentLoaded', () => {
     function controls() {
         dialog.querySelectorAll('button,input,select').forEach(element => element.disabled = busy || !state);
         byId('closeCoupons').disabled = false; byId('reloadCoupons').disabled = busy;
+        byId('couponReset').hidden = !resetState?.has_data;
+        byId('couponReset').disabled = busy || !resetState?.has_data;
         if (!state) return;
-        byId('couponReset').hidden = !state.can_reset || !(state.has_saved_configuration || state.finalized_at || Number(state.issued) > 0);
         const finalized = !!state.finalized_at;
         dialog.dataset.finalized = String(finalized); dialog.dataset.adjusting = String(adjusting);
         dialog.dataset.mode = byId('couponMode').value;
@@ -122,6 +126,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const result = await response.json();
         if (!response.ok) {
             const failure = new Error(Object.values(result.errors || {}).flat().join(' ') || result.message || 'Permintaan gagal.');
+            failure.status = response.status;
             failure.fields = result.errors || {};
             throw failure;
         }
@@ -188,6 +193,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     function apply(result) {
         state = result; sources = result.configuration.sources.map(source => ({...source}));
+        resetState = {
+            has_data: !!result.has_saved_configuration || !!result.finalized_at || Number(result.issued) > 0,
+            reset_token: result.reset_token,
+        };
         numberingMode = result.configuration.mode;
         byId('couponMode').value = result.configuration.mode; byId('couponStart').value = result.configuration.start;
         byId('couponStatus').textContent = result.finalized_at
@@ -200,8 +209,17 @@ document.addEventListener('DOMContentLoaded', () => {
     async function load() {
         if (busy) return;
         adjusting = false;
+        resetState = null;
         state = null; byId('couponSources').replaceChildren(); byId('couponTotals').textContent = ''; byId('couponStatus').textContent = 'Memuat pengaturan…';
-        await run(async () => apply(await request(urls.index, {tahun_program: year}, 'GET')));
+        await run(async () => {
+            try { resetState = await request(urls.resetState, {tahun_program: year}, 'GET'); }
+            catch (failure) {
+                resetState = null;
+                error('Status reset belum dapat dimuat. Klik Muat ulang untuk mencoba kembali.');
+            }
+            controls();
+            apply(await request(urls.index, {tahun_program: year}, 'GET'));
+        });
     }
     byId('openCouponSettings').onclick = () => { if (busy) return; year = Number(byId('filterTahun').value); byId('couponYear').textContent = 'Tahun program '+year; dialog.showModal(); load(); };
     byId('closeCoupons').onclick = () => dialog.close();
@@ -272,7 +290,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (byId('couponReset')) byId('couponReset').onclick = () => run(async () => {
         const resetYear = year;
         const phrase = `RESET ${resetYear}`;
-        const resetToken = state.reset_token;
+        const resetToken = resetState.reset_token;
         const confirmed = await Swal.fire({
             title: `Reset nomor kupon tahun ${resetYear}?`,
             text: `Seluruh draft, konfigurasi, dan nomor kupon tahun ${resetYear} akan dihapus. Data peserta, verifikasi, RT/RW, sumber informasi, dan tahun lainnya tetap dipertahankan. Ketik ${phrase} untuk melanjutkan.`,

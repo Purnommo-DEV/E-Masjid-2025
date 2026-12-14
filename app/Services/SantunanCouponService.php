@@ -29,7 +29,7 @@ class SantunanCouponService
         $issued = $this->issued($year);
         $config = $setting ? json_decode($setting->configuration, true) : ['mode' => 'automatic', 'start' => 1, 'sources' => []];
         $config = $this->normalizeConfiguration($config);
-        $names = $this->queries->query()->forYear($year)->get()
+        $names = $this->queries->query()->forYear($year)->get()->toBase()
             ->map(fn ($record) => $this->source($record->sumber_informasi, $record->source_id))->merge($issued->pluck('source'))->unique()->sort(SORT_NATURAL | SORT_FLAG_CASE);
         $known = collect($config['sources'])->pluck('name')->all();
         foreach ($names as $name) {
@@ -159,6 +159,16 @@ class SantunanCouponService
 
             return $this->state($year);
         }, 3);
+    }
+
+    public function resetState(int $year): array
+    {
+        // Reset availability must not depend on verification, age eligibility, or exportability.
+        $setting = DB::table('santunan_coupon_settings')->where('tahun_program', $year)->first();
+        $coupons = DB::table('santunan_coupons')->where('tahun_program', $year)->orderBy('number')->get();
+
+        return ['has_data' => $setting !== null || $coupons->isNotEmpty(),
+            'reset_token' => $this->resetToken($year, $setting, $coupons)];
     }
 
     public function reset(int $year, string $token): array
