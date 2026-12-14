@@ -39,6 +39,7 @@
     .coupon-header { border-bottom:1px solid #e2e8f0; } .coupon-footer { border-top:1px solid #e2e8f0; justify-content:flex-end; box-shadow:0 -4px 16px rgb(15 23 42 / .04); position:relative; z-index:1; }
     .coupon-body { padding:20px; overflow:auto; flex:1 1 auto; min-height:0; }
     .coupon-source { display:grid; grid-template-columns:70px minmax(150px,1fr) 90px 110px minmax(140px,1fr); gap:12px; align-items:center; border:1px solid #e2e8f0; border-radius:12px; padding:14px; font-size:13px; }
+    #couponDialog[data-finalized="false"][data-mode="automatic"] .coupon-source { grid-template-columns:70px minmax(150px,1fr) 90px minmax(140px,1fr); }
     #couponDialog[data-finalized="true"]:not([data-adjusting="true"]) .coupon-source { grid-template-columns:minmax(150px,1fr) 100px minmax(150px,1fr); }
     #couponDialog[data-finalized="true"][data-adjusting="true"] .coupon-source { grid-template-columns:70px minmax(150px,1fr) 90px minmax(140px,1fr); }
     .coupon-source input[type=number] { width:100%; border:1px solid #cbd5e1; border-radius:6px; padding:6px; }
@@ -58,13 +59,14 @@
     #couponDialog button:disabled { opacity:.45; cursor:not-allowed; }
     @media(max-width:640px) { .coupon-body { padding:12px; } .coupon-source { grid-template-columns:65px minmax(100px,1fr) 65px; gap:8px; padding:10px; } #couponDialog[data-finalized="true"]:not([data-adjusting="true"]) .coupon-source { grid-template-columns:minmax(120px,1fr) 65px; } .coupon-range-box { grid-column:1 / -1; } .coupon-footer { padding:12px; } .coupon-footer button { flex:1 1 40%; } #couponExport { flex-basis:100%; } }
     @media(max-width:640px) { #couponDialog[data-finalized="true"][data-adjusting="true"] .coupon-source { grid-template-columns:65px minmax(100px,1fr) 65px; } }
+    @media(max-width:640px) { #couponDialog[data-finalized="false"][data-mode="automatic"] .coupon-source { grid-template-columns:65px minmax(100px,1fr) 65px; } }
 </style>
 @push('scripts')
 <script>
 document.addEventListener('DOMContentLoaded', () => {
     const byId = id => document.getElementById(id);
     const dialog = byId('couponDialog');
-    let state = null, sources = [], year = null, previewState = null, busy = false, adjusting = false;
+    let state = null, sources = [], year = null, previewState = null, busy = false, adjusting = false, numberingMode = null;
     const urls = { index: @json(route('santunan-ramadhan.coupons.index')), preview: @json(route('santunan-ramadhan.coupons.preview')), save: @json(route('santunan-ramadhan.coupons.save')), export: @json(route('santunan-ramadhan.coupons.export')), reset: @json(route('santunan-ramadhan.coupons.reset')) };
     const error = message => { byId('couponError').textContent = message || ''; byId('couponError').classList.toggle('hidden', !message); };
     const configurationKey = data => JSON.stringify({tahun_program: Number(data.tahun_program), mode: data.mode, start: Number(data.start),
@@ -73,6 +75,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const invalidate = () => {
         if (hasPreview()) return;
         previewState = null;
+        dialog.querySelectorAll('.coupon-addition').forEach(element => element.textContent = '');
         byId('couponPreviewStatus').textContent = 'Preview diperlukan sebelum menyimpan. Tombol finalisasi/penyesuaian akan menyiapkannya; export kupon final tetap tersedia.';
         controls();
     };
@@ -83,6 +86,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (byId('couponReset')) byId('couponReset').hidden = !state.has_saved_configuration && state.issued === 0;
         const finalized = !!state.finalized_at;
         dialog.dataset.finalized = String(finalized); dialog.dataset.adjusting = String(adjusting);
+        dialog.dataset.mode = byId('couponMode').value;
+        dialog.querySelectorAll('.coupon-number').forEach(label => label.hidden = finalized || byId('couponMode').value !== 'manual');
         byId('couponDraft').hidden = finalized;
         byId('couponPreview').hidden = finalized && !adjusting;
         byId('couponFinalize').hidden = finalized && !adjusting;
@@ -123,7 +128,7 @@ document.addEventListener('DOMContentLoaded', () => {
         let next = state.finalized_at ? state.last + 1 : Number(byId('couponStart').value);
         let valid = !!state.finalized_at || (Number.isSafeInteger(next) && next > 0 && next <= 1000000000);
         sources.forEach((source, index) => {
-            const count = source.count;
+            const count = Number(source.count);
             const start = !state.finalized_at && byId('couponMode').value === 'manual' ? Number(source.start) : next;
             if (!state.finalized_at && count && (!Number.isSafeInteger(start) || start < 1 || start > 1000000000 || start !== next)) valid = false;
             const range = byId('couponSources').children[index].querySelector('.coupon-range');
@@ -152,7 +157,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 order.append(button);
             });
             const label = document.createElement('div'); const title = document.createElement('strong'); title.textContent = source.name;
-            const count = document.createElement('div'); count.className = 'mt-1 text-xs text-slate-500';
+            const count = document.createElement('div'); count.className = 'coupon-source-count mt-1 text-xs text-slate-500';
             count.textContent = state.finalized_at ? `${source.issued_count} kupon final · ${source.active_count} valid · +${source.pending_count} peserta baru` : `${source.count} penerima`;
             const checkLabel = document.createElement('label'); checkLabel.className = 'coupon-edit-only text-xs';
             const check = document.createElement('input'); check.type = 'checkbox'; check.checked = source.is_rt;
@@ -179,6 +184,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     function apply(result) {
         state = result; sources = result.configuration.sources.map(source => ({...source}));
+        numberingMode = result.configuration.mode;
         byId('couponMode').value = result.configuration.mode; byId('couponStart').value = result.configuration.start;
         byId('couponStatus').textContent = result.finalized_at
             ? `Finalisasi: ${result.finalized_at}. ${result.changed ? 'Data peserta berubah sejak finalisasi. ' : ''}${result.pending} penerima belum memiliki kupon; ${result.invalid} kupon tidak valid dan dikeluarkan dari export aktif.`
@@ -203,7 +209,18 @@ document.addEventListener('DOMContentLoaded', () => {
         controls();
     };
     byId('filterTahun').addEventListener('change', () => dialog.close());
-    ['couponMode','couponStart'].forEach(id => byId(id).addEventListener('input', () => { invalidate(); localPreview(); }));
+    byId('couponMode').addEventListener('change', () => {
+        const mode = byId('couponMode').value;
+        // Start manual entry from the ranges currently calculated in automatic mode.
+        // Loading a saved manual configuration keeps its explicitly entered values.
+        if (!state.finalized_at && numberingMode === 'automatic' && mode === 'manual') {
+            let next = Number(byId('couponStart').value);
+            sources.forEach(source => { source.start = next; next += Number(source.count); });
+        }
+        numberingMode = mode;
+        invalidate(); renderSources();
+    });
+    byId('couponStart').addEventListener('input', () => { invalidate(); localPreview(); });
     async function preparePreview(data) {
         const preview = await request(urls.preview, data);
         if (typeof preview.token !== 'string' || !preview.token || !preview.preview_context) throw new Error('Respons preview tidak lengkap. Silakan coba kembali.');
@@ -212,8 +229,13 @@ document.addEventListener('DOMContentLoaded', () => {
         sources.forEach((source, index) => {
             const row = preview.sources[index]; const card = byId('couponSources').children[index];
             if (state.finalized_at) card.querySelector('.coupon-addition').textContent = `Preview tambahan: ${row.count ? row.start+'–'+row.end : 'tidak ada'}`;
-            else card.querySelector('.coupon-range').textContent = row.count ? row.start+'–'+row.end : '—';
+            else {
+                source.count = row.count;
+                card.querySelector('.coupon-source-count').textContent = `${row.count} penerima`;
+                card.querySelector('.coupon-range').textContent = row.count ? row.start+'–'+row.end : '—';
+            }
         });
+        if (!state.finalized_at) { state.total = preview.total; localPreview(); }
         byId('couponPreviewStatus').textContent = `Preview dikonfirmasi: ${preview.total} ${preview.append_only ? 'kupon tambahan' : 'kupon'}; nomor terakhir ${preview.last}. Belum diterbitkan.`;
         controls();
     }
