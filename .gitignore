@@ -20,6 +20,10 @@ yarn-error.log
 /storage/*.key
 /storage/pail
 
+/docs
+
+/tests/*
+
 # Vendor
 /vendor
 

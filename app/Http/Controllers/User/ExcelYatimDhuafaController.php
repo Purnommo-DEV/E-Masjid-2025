@@ -7,6 +7,7 @@ use App\Models\SantunanParticipation;
 use App\Models\SantunanPerson;
 use App\Services\SantunanAgeValidationService;
 use App\Services\SantunanIdentityMatcher;
+use App\Services\SantunanProgramYearService;
 use App\Services\SantunanRamadhanExportService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -25,11 +26,10 @@ class ExcelYatimDhuafaController extends Controller
 {
     public function import(Request $request, SantunanIdentityMatcher $matcher): JsonResponse
     {
-        $validated = $request->validate([
+        $request->validate([
             'file' => ['required', 'mimes:xlsx,xls'],
-            'tahun_program' => ['required', 'integer', 'min:2000', 'max:2100'],
         ]);
-        $targetYear = (int) $validated['tahun_program'];
+        $targetYear = app(SantunanProgramYearService::class)->registrationYear($request);
 
         try {
             $sheet = IOFactory::load($request->file('file'))->getActiveSheet();
@@ -123,7 +123,7 @@ class ExcelYatimDhuafaController extends Controller
             return $this->exportAll($request, $exporter);
         }
 
-        return in_array($request->input('export_mode'), ['all', 'rt_verification'], true)
+        return in_array($request->input('export_mode'), ['all', 'rt_verification', 'combined'], true)
             ? $this->exportAll($request, $exporter)
             : $this->exportBySumber($request, $exporter);
     }
@@ -193,14 +193,16 @@ class ExcelYatimDhuafaController extends Controller
         ]);
         $filters = $this->validatedExportFilters($request);
         $filters['sumber_informasi'] = $request->input('active_sumber_informasi');
-        $export = $request->input('export_mode') === 'rt_verification'
-            ? $exporter->createRtVerificationForm((int) $validated['tahun_program'], $filters)
-            : $exporter->createAll((int) $validated['tahun_program'], $filters);
+        $export = match ($request->input('export_mode')) {
+            'rt_verification' => $exporter->createRtVerificationForm((int) $validated['tahun_program'], $filters),
+            'combined' => $exporter->createCombined((int) $validated['tahun_program'], $filters),
+            default => $exporter->createAll((int) $validated['tahun_program'], $filters),
+        };
 
         if ($export['record_count'] === 0) {
             throw ValidationException::withMessages(['export_mode' => $request->input('export_mode') === 'rt_verification'
                 ? 'Tidak ada peserta Belum Terverifikasi sesuai tahun dan filter aktif. Sesuaikan filter lalu coba kembali.'
-                : 'Belum ada data pada tahun yang dipilih.']);
+                : ($request->input('export_mode') === 'combined' ? 'Tidak ada peserta sesuai tahun dan seluruh filter aktif. Sesuaikan filter lalu coba kembali.' : 'Belum ada data pada tahun yang dipilih.')]);
         }
 
         return $this->downloadExport($export);
@@ -230,6 +232,7 @@ class ExcelYatimDhuafaController extends Controller
             'umur_satuan' => ['nullable', Rule::in(['tahun', 'bulan', 'hari'])],
             'jenis_kelamin' => ['nullable', Rule::in(['L', 'P'])],
             'active_sumber_informasi' => ['nullable', 'string', 'max:255'],
+            'source_id' => ['nullable', 'integer', 'min:1'],
             'status_usia' => ['nullable', Rule::in([
                 SantunanAgeValidationService::ELIGIBLE,
                 SantunanAgeValidationService::OVER_LIMIT,

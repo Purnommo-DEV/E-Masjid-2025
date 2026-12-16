@@ -42,7 +42,7 @@
                             </span>
                             <span class="min-w-0">
                                 <strong class="block text-sm text-slate-900">Mulai Data Tahun Baru</strong>
-                                <span id="startYearContext" class="mt-0.5 block text-xs text-slate-500">{{ $selectedYear }} → {{ $selectedYear + 1 }}</span>
+                                <span id="startYearContext" class="mt-0.5 block text-xs text-slate-500">{{ $selectedYear }} → {{ $registrationYear }}</span>
                             </span>
                         </button>
                     </div>
@@ -261,10 +261,9 @@
                             <div>
                                 <label for="importYear" class="mb-1 block text-xs font-semibold text-slate-700">Tahun Program</label>
                                 <select id="importYear" name="tahun_program" required class="min-h-12 w-full rounded-xl border-2 border-slate-300 bg-white px-3 py-2.5 text-slate-800">
-                                    @foreach($yearOptions as $year)
-                                        <option value="{{ $year }}" @selected($year === $selectedYear)>{{ $year }}</option>
-                                    @endforeach
+                                    <option value="{{ $registrationYear }}" selected>{{ $registrationYear }} — Program Aktif</option>
                                 </select>
+                                <p class="mt-1 text-xs text-slate-500">Import peserta baru selalu mengikuti Tahun Program Aktif.</p>
                             </div>
 
                             <div class="min-w-0">
@@ -355,6 +354,10 @@
                             <label class="santunan-export-option">
                                 <input id="exportModeCoupons" type="radio" name="export_mode" value="coupons" class="santunan-export-radio">
                                 <span><span class="block font-semibold text-slate-800">Export Daftar Nomor Kupon</span><span class="block text-sm text-slate-500">Nomor final tersimpan seluruh periode, tanpa preview atau penyesuaian.</span></span>
+                            </label>
+                            <label class="santunan-export-option">
+                                <input id="exportModeCombined" type="radio" name="export_mode" value="combined" class="santunan-export-radio">
+                                <span><span class="block font-semibold text-slate-800">Export Data Gabungan</span><span class="block text-sm text-slate-500">Seluruh data sesuai filter aktif dalam satu sheet dan satu tabel Excel.</span></span>
                             </label>
                         </fieldset>
 
@@ -863,14 +866,14 @@
             <div class="flex items-start justify-between gap-4">
                 <div>
                     <h3 id="startYearModalTitle" class="text-xl font-bold text-slate-900 sm:text-2xl">Mulai Data Tahun Baru</h3>
-                    <p id="startYearModalContext" class="mt-1 text-sm text-slate-500">Mulai dari data {{ $selectedYear }} → {{ $selectedYear + 1 }}</p>
+                    <p id="startYearModalContext" class="mt-1 text-sm text-slate-500">Mulai dari data {{ $selectedYear }} → {{ $registrationYear }}</p>
                 </div>
                 <button id="closeStartYearModal" type="button" class="rounded-lg p-2 text-2xl leading-none text-slate-500 transition hover:bg-slate-100 hover:text-slate-800" aria-label="Tutup workflow">✕</button>
             </div>
             <form id="startYearForm" class="mt-6 space-y-5">
                 @csrf
                 <input id="startSourceYear" name="source_year" type="hidden" value="{{ $selectedYear }}">
-                <input id="startTargetYear" name="target_year" type="hidden" value="{{ $selectedYear + 1 }}">
+                <input id="startTargetYear" name="target_year" type="hidden" value="{{ $registrationYear }}">
 
                 <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <div class="rounded-xl border border-slate-200 bg-slate-50 p-4">
@@ -879,7 +882,7 @@
                     </div>
                     <div class="rounded-xl border border-indigo-200 bg-indigo-50 p-4">
                         <span class="block text-xs font-semibold uppercase tracking-wide text-indigo-600">Tahun baru</span>
-                        <strong id="startTargetYearDisplay" class="mt-1 block text-xl text-indigo-900">{{ $selectedYear + 1 }}</strong>
+                        <strong id="startTargetYearDisplay" class="mt-1 block text-xl text-indigo-900">{{ $registrationYear }}</strong>
                     </div>
                     <div class="rounded-xl border border-slate-200 bg-slate-50 p-4">
                         <span class="block text-xs font-semibold uppercase tracking-wide text-slate-500">Peserta sumber</span>
@@ -888,7 +891,7 @@
                 </div>
 
                 <p id="startYearExplanation" class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-relaxed text-amber-900">
-                    Peserta yang dipilih akan dibuat sebagai participation baru pada tahun <strong id="startTargetYearInExplanation">{{ $selectedYear + 1 }}</strong>.
+                    Peserta yang dipilih akan dibuat sebagai participation baru pada tahun <strong id="startTargetYearInExplanation">{{ $registrationYear }}</strong>.
                     Data tahun <strong id="startSourceYearInExplanation">{{ $selectedYear }}</strong> tidak akan diubah.
                 </p>
 
@@ -1075,7 +1078,7 @@
     function syncExportMode() {
         const mode = $('input[name="export_mode"]:checked').val();
         const source = $('#filterSumberExport').val();
-        const exportAll = mode === 'all' || mode === 'verified' || mode === 'rt_verification' || mode === 'coupons';
+        const exportAll = mode === 'all' || mode === 'verified' || mode === 'rt_verification' || mode === 'coupons' || mode === 'combined';
 
         $('#filterSumberExport')
             .prop('disabled', exportAll)
@@ -1083,7 +1086,9 @@
         $('#exportSourceField').toggleClass('opacity-50', exportAll);
         $('#btnExportBySumber').prop('disabled', !exportAll && !source);
         $('#exportValidation').toggleClass('hidden', exportAll || Boolean(source));
-        $('#exportHelper').text(mode === 'coupons'
+        $('#exportHelper').text(mode === 'combined'
+            ? 'Seluruh hasil filter aktif, termasuk di halaman lain, digabung dalam satu tabel dan diurutkan berdasarkan nama A–Z.'
+            : mode === 'coupons'
             ? 'Download langsung kupon final yang masih valid untuk seluruh tahun terpilih. Filter tabel dan halaman aktif tidak membatasi daftar kupon.'
             : mode === 'rt_verification'
             ? 'Form peserta belum terverifikasi sesuai tahun, sumber dan RT/RW aktif. Setiap RT/RW memiliki sheet tersendiri.'
@@ -1112,8 +1117,9 @@
     let rtExportSubmitting = false;
     $('#formExportSantunan').on('submit', async function (event) {
         const mode = $('input[name="export_mode"]:checked').val();
-        // RT and coupon exports handle validation/download responses without navigating away.
-        if (mode === 'rt_verification' || mode === 'coupons') event.preventDefault();
+        const asyncExport = ['rt_verification', 'coupons', 'combined'].includes(mode);
+        // Handle validation/download responses without navigating away.
+        if (asyncExport) event.preventDefault();
         if (rtExportSubmitting) { event.preventDefault(); return; }
         const source = $('#filterSumberExport').val();
         $('#exportYear').val($('#filterTahun').val());
@@ -1136,15 +1142,23 @@
             return;
         }
 
-        if (mode === 'rt_verification' || mode === 'coupons') {
+        if (asyncExport) {
             rtExportSubmitting = true;
             $('#btnExportBySumber').prop('disabled', true);
             $('#exportLoading').removeClass('hidden');
             try {
+                const exportData = new FormData(this);
+                if (mode === 'combined') {
+                    // Use the same full filter snapshot as the participant table; omit pagination.
+                    Object.entries(currentFilterData()).forEach(([key, value]) => {
+                        const field = key === 'tahun' ? 'tahun_program' : (key === 'sumber_informasi' ? 'active_sumber_informasi' : key);
+                        exportData.set(field, value ?? '');
+                    });
+                }
                 const response = await fetch(mode === 'coupons' ? @json(route('santunan-ramadhan.coupons.export')) : this.action, {
                     method: 'POST',
                     headers: { 'Accept': 'application/json' },
-                    body: new FormData(this),
+                    body: exportData,
                 });
                 const contentType = response.headers.get('Content-Type') || '';
                 if (response.redirected) throw new Error('Export dialihkan oleh server. Silakan muat ulang sesi pada tab lain, lalu coba kembali.');
@@ -1160,7 +1174,7 @@
                 const disposition = response.headers.get('Content-Disposition') || '';
                 const encodedName = disposition.match(/filename\*=utf-8''([^;]+)/i);
                 const plainName = disposition.match(/filename="([^"]+)"|filename=([^;]+)/i);
-                const filename = encodedName ? decodeURIComponent(encodedName[1]) : (plainName?.[1] || plainName?.[2] || `${mode === 'coupons' ? 'Daftar-Nomor-Kupon-Santunan' : 'Form-Verifikasi-RT-Santunan-Ramadhan'}-${$('#exportYear').val()}.xlsx`);
+                const filename = encodedName ? decodeURIComponent(encodedName[1]) : (plainName?.[1] || plainName?.[2] || `${mode === 'combined' ? 'Data-Gabungan-Santunan-Ramadhan' : (mode === 'coupons' ? 'Daftar-Nomor-Kupon-Santunan' : 'Form-Verifikasi-RT-Santunan-Ramadhan')}-${$('#exportYear').val()}.xlsx`);
                 const url = URL.createObjectURL(await response.blob());
                 const link = document.createElement('a');
                 link.href = url;
@@ -1289,6 +1303,7 @@
             { data: 'jenis_kelamin_display', name: 'santunan_persons.jenis_kelamin', defaultContent: '-' },
             { data: 'tanggal_lahir_formatted', name: 'santunan_persons.tanggal_lahir', defaultContent: '-' },
             { data: 'umur_display', orderable: false, defaultContent: '-' },
+            { data: 'tahun_terdaftar', name: 'registration_history.tahun_terdaftar', searchable: false, defaultContent: '-' },
             { data: 'status_usia_display', orderable: false, defaultContent: '-' },
             { data: 'nama_orang_tua', defaultContent: '-' },
             { data: 'pekerjaan_orang_tua', defaultContent: '-' },
@@ -1356,6 +1371,7 @@
                 <th>Jenis Kelamin</th>
                 <th>Tanggal Lahir</th>
                 <th>Umur</th>
+                <th>TAHUN TERDAFTAR</th>
                 <th>Status Usia</th>
                 <th>Nama Orang Tua / Wali</th>
                 <th>Pekerjaan Orang Tua / Wali</th>
@@ -1452,6 +1468,7 @@
                     <td data-label="JK">${gender}</td>
                     <td data-label="Tanggal Lahir">${escapeHtml(displayValue(recipient.tanggal_lahir))}</td>
                     <td data-label="Umur">${escapeHtml(displayValue(recipient.umur))}</td>
+                    <td data-label="TAHUN TERDAFTAR">${escapeHtml(recipient.tahun_terdaftar ?? '-')}</td>
                     <td data-label="Status Usia"><span class="inline-block rounded-full px-2 py-1 text-xs font-bold ${recipient.status_usia?.status === 'memenuhi_batas_umur' ? 'bg-emerald-100 text-emerald-800' : recipient.status_usia?.status === 'melebihi_batas_umur' ? 'bg-red-100 text-red-800' : recipient.status_usia?.status === 'perlu_verifikasi' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-500'}">${escapeHtml(recipient.status_usia?.label || 'Tidak berlaku')}</span></td>
                     <td data-label="Orang Tua / Wali">${escapeHtml(displayValue(recipient.nama_orang_tua))}</td>
                     <td data-label="Alamat">${escapeHtml(displayValue(recipient.alamat))}</td>
@@ -1472,7 +1489,7 @@
                     <thead>
                         <tr>
                             <th>No</th><th>Pilih</th><th>Verifikasi Data</th><th>Nama Anak</th><th>JK</th><th>Tanggal Lahir</th>
-                            <th>Umur</th><th>Status Usia</th><th>Orang Tua / Wali</th><th>Alamat</th><th>Aksi</th>
+                            <th>Umur</th><th>TAHUN TERDAFTAR</th><th>Status Usia</th><th>Orang Tua / Wali</th><th>Alamat</th><th>Aksi</th>
                         </tr>
                     </thead>
                     <tbody>${rows}</tbody>
@@ -1669,7 +1686,7 @@
     }
 
     function updateStartYearContext(sourceYear) {
-        const targetYear = sourceYear + 1;
+        const targetYear = {{ $registrationYear }};
         $('#pageYearContext, #yearActionYear').text(sourceYear);
         $('#startYearContext').text(`${sourceYear} → ${targetYear}`);
         $('#startYearModalContext').text(`Mulai dari data ${sourceYear} → ${targetYear}`);
@@ -1710,7 +1727,7 @@
         url.searchParams.set('tahun', year);
         window.history.replaceState({}, '', url);
         $('#exportYear').val(year);
-        $('#importYear').val(year);
+        $('#importYear').val({{ $registrationYear }});
         $('#scanYearLabel').text(year);
         $('#ageSettingYear').val(year);
         updateStartYearContext(year);
@@ -2494,6 +2511,10 @@
     $('#btnStartYear').off('click.santunanStartYear').on('click.santunanStartYear', function () {
         const sourceYear = Number($('#filterTahun').val());
         closeYearActionMenu();
+        if (sourceYear >= {{ $registrationYear }}) {
+            Swal.fire('Pilih tahun asal', 'Pilih periode sebelum Tahun Program Aktif {{ $registrationYear }} untuk mendaftarkan kembali peserta lama.', 'info');
+            return;
+        }
         updateStartYearContext(sourceYear);
         $('#selectAllYearCandidates').prop('checked', false);
         $('#yearCandidates').empty();
@@ -2556,7 +2577,6 @@
                 Swal.fire(skipped > 0 ? 'Selesai dengan peringatan' : 'Sukses', message, skipped > 0 ? 'warning' : 'success');
                 if (!$('#filterTahun option[value="' + targetYear + '"]').length) {
                     $('#filterTahun').prepend($('<option>', { value: targetYear, text: targetYear }));
-                    $('#importYear').prepend($('<option>', { value: targetYear, text: targetYear }));
                 }
             })
             .fail(xhr => Swal.fire('Gagal', Object.values(xhr.responseJSON?.errors || {}).flat().join('<br>') || xhr.responseJSON?.message || 'Tahun baru tidak dapat dibuat.', 'error'))

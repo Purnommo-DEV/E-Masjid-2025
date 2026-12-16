@@ -11,11 +11,14 @@ class SantunanCouponService
     private array $sourceLabels = [];
     public function __construct(private readonly SantunanParticipationQueryService $queries, private readonly SantunanAgeValidationService $ages, private readonly SantunanCouponRegionService $regions) {}
 
-    public function eligible(int $year): Collection
+    public function eligible(int $year, bool $withRegistrationYear = false): Collection
     {
         $setting = $this->ages->settingForYear($year);
 
-        return $this->queries->apply($this->queries->query(), ['tahun' => $year, 'verification' => 'verified'], $setting)
+        $query = $this->queries->query();
+        if ($withRegistrationYear) { $query = $this->queries->withRegistrationYear($query); }
+
+        return $this->queries->apply($query, ['tahun' => $year, 'verification' => 'verified'], $setting)
             ->whereIn('santunan_participations.kategori', \App\Models\SantunanParticipation::CATEGORIES)->get()
             ->filter(fn ($record) => $this->ages->evaluate($record, $setting)['status'] === SantunanAgeValidationService::ELIGIBLE)
             ->keyBy('id');
@@ -222,7 +225,7 @@ class SantunanCouponService
         if (! $setting) {
             $this->fail('Finalisasikan nomor kupon terlebih dahulu.');
         }
-        $records = $this->eligible($year);
+        $records = $this->eligible($year, true);
         $coupons = $this->issued($year)
             ->filter(fn ($coupon) => $records->has($coupon->participation_id));
         if ($coupons->isEmpty()) {

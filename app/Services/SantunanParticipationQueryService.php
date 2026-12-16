@@ -15,7 +15,30 @@ class SantunanParticipationQueryService
         $query = SantunanParticipation::query()
             ->join('santunan_persons', 'santunan_persons.id', '=', 'santunan_participations.person_id')
             ->select([
-                'santunan_participations.*',
+                // Each output name must be unique when DataTables wraps this query for counts.
+                // sumber_informasi is selected exactly once below, with its existing public name.
+                'santunan_participations.id',
+                'santunan_participations.person_id',
+                'santunan_participations.tahun_program',
+                'santunan_participations.kategori',
+                'santunan_participations.umur',
+                'santunan_participations.umur_satuan',
+                'santunan_participations.alamat',
+                'santunan_participations.rt',
+                'santunan_participations.rw',
+                'santunan_participations.nama_rt',
+                'santunan_participations.nama_orang_tua',
+                'santunan_participations.pekerjaan_orang_tua',
+                'santunan_participations.no_wa',
+                'santunan_participations.status',
+                'santunan_participations.catatan_tambahan',
+                'santunan_participations.catatan_admin',
+                'santunan_participations.ip_address',
+                'santunan_participations.legacy_registration_id',
+                'santunan_participations.verified_at',
+                'santunan_participations.verified_by',
+                'santunan_participations.created_at',
+                'santunan_participations.updated_at',
                 'santunan_persons.nama_lengkap',
                 'santunan_persons.nama_panggilan',
                 'santunan_persons.tanggal_lahir',
@@ -23,9 +46,25 @@ class SantunanParticipationQueryService
             ]);
         if (app(SantunanSourceIdentityService::class)->available()) {
             $query->leftJoin('santunan_sources as source_identity', 'source_identity.id', '=', 'santunan_participations.source_id')
+                ->addSelect('santunan_participations.source_id')
                 ->selectRaw('COALESCE(source_identity.name, santunan_participations.sumber_informasi) AS sumber_informasi');
+        } else {
+            $query->addSelect('santunan_participations.sumber_informasi');
         }
         return $query;
+    }
+
+    public function withRegistrationYear(Builder $query): Builder
+    {
+        // Aggregate the complete annual history before any outer year/source/status filters.
+        // Historical imports retain tahun_program; created_at is not registration evidence.
+        $history = SantunanParticipation::query()->select('person_id')
+            ->selectRaw('MIN(tahun_program) AS tahun_terdaftar')
+            ->where('tahun_program', '>', 0)->groupBy('person_id');
+
+        return $query->leftJoinSub($history, 'registration_history', function ($join): void {
+            $join->on('registration_history.person_id', '=', 'santunan_participations.person_id');
+        })->addSelect('registration_history.tahun_terdaftar');
     }
 
     public function apply(Builder $query, array $filters, ?SantunanRamadhanAgeSetting $setting = null): Builder

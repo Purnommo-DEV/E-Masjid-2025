@@ -107,7 +107,7 @@
                                     <option value="{{ $year }}" @selected($year === $selectedYear)>{{ $year }}</option>
                                 @endforeach
                             </select>
-                            <p class="mt-1 text-xs text-slate-500">Pendaftaran dibuat sebagai participation pada tahun yang dipilih.</p>
+                            <p class="mt-1 text-xs text-slate-500">Pendaftaran mengikuti Tahun Program Aktif {{ $selectedYear }}, terlepas dari tahun kalender saat ini.</p>
                         </div>
 
                         <!-- Sumber Informasi -->

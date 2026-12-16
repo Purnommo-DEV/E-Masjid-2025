@@ -8,6 +8,7 @@ use App\Models\SantunanPerson;
 use App\Services\SantunanAgeValidationService;
 use App\Services\SantunanIdentityMatcher;
 use App\Services\SantunanParticipationQueryService;
+use App\Services\SantunanProgramYearService;
 use App\Services\SantunanSourceInformationService;
 use App\Services\SantunanVerificationService;
 use Carbon\Carbon;
@@ -34,10 +35,11 @@ class PendaftaranYatimDhuafaController extends Controller
         $rwList = $filterOptions['rws'];
         $categoryList = $filterOptions['categories'];
         $registrationOpen = (bool) config('santunan.registration_open', true);
+        $registrationYear = $this->activeYear();
         $ageSetting = app(SantunanAgeValidationService::class)->settingForYear($selectedYear);
 
         return view('masjid.'.masjid().'.guest.pendaftaran.show', compact(
-            'selectedYear', 'yearOptions', 'sumberList', 'rtList', 'rwList', 'categoryList', 'registrationOpen', 'ageSetting'
+            'selectedYear', 'yearOptions', 'sumberList', 'rtList', 'rwList', 'categoryList', 'registrationOpen', 'ageSetting', 'registrationYear'
         ));
     }
 
@@ -148,8 +150,8 @@ class PendaftaranYatimDhuafaController extends Controller
     public function index(Request $request)
     {
         $view = config('santunan.registration_open', true) ? 'index' : 'indexClose';
-        $selectedYear = $this->selectedYear($request);
-        $yearOptions = $this->yearOptions($selectedYear, true);
+        $selectedYear = $this->activeYear();
+        $yearOptions = [$selectedYear];
 
         return view('masjid.'.masjid().'.guest.pendaftaran.'.$view, compact('selectedYear', 'yearOptions'));
     }
@@ -232,9 +234,10 @@ class PendaftaranYatimDhuafaController extends Controller
 
     public function startYear(Request $request): JsonResponse
     {
+        $activeYear = $this->activeYear();
         $validated = $request->validate([
             'source_year' => ['required', 'integer', 'min:2000', 'max:2100'],
-            'target_year' => ['required', 'integer', 'min:2000', 'max:2100', 'gt:source_year'],
+            'target_year' => ['required', 'integer', 'min:2000', 'max:2100', 'gt:source_year', Rule::in([$activeYear])],
             'participation_ids' => ['required', 'array', 'min:1'],
             'participation_ids.*' => ['required', 'integer', 'distinct'],
         ]);
@@ -287,7 +290,9 @@ class PendaftaranYatimDhuafaController extends Controller
     {
         $ages = app(SantunanAgeValidationService::class);
         $filters = $this->validatedPublicFilters($request);
-        $query = $this->applyPublicFilters($this->participationQuery(), $filters);
+        $query = app(SantunanParticipationQueryService::class)->withRegistrationYear(
+            $this->applyPublicFilters($this->participationQuery(), $filters)
+        );
         $setting = $ages->settingForYear($filters['tahun']);
 
         return DataTables::of($query)
@@ -315,7 +320,9 @@ class PendaftaranYatimDhuafaController extends Controller
         $ages = app(SantunanAgeValidationService::class);
         $filters = $this->validatedPublicFilters($request);
         $setting = $ages->settingForYear($filters['tahun']);
-        $records = $this->applyPublicFilters($this->participationQuery(), $filters)
+        $records = app(SantunanParticipationQueryService::class)->withRegistrationYear(
+            $this->applyPublicFilters($this->participationQuery(), $filters)
+        )
             ->orderByRaw("CASE WHEN santunan_participations.sumber_informasi IS NULL OR santunan_participations.sumber_informasi = '' THEN 1 ELSE 0 END")
             ->orderBy('santunan_participations.sumber_informasi')
             ->orderByRaw("CASE santunan_participations.kategori WHEN 'dhuafa' THEN 1 WHEN 'yatim_dhuafa' THEN 2 ELSE 3 END")
@@ -342,7 +349,8 @@ class PendaftaranYatimDhuafaController extends Controller
             return response()->json(['success' => false, 'message' => 'Pendaftaran Santunan Ramadhan sedang ditutup.'], 422);
         }
 
-        $data = Validator::make($request->all(), $this->registrationRules())->validate();
+        $year = app(SantunanProgramYearService::class)->registrationYear($request);
+        $data = Validator::make(array_replace($request->all(), ['tahun_program' => $year]), $this->registrationRules($year))->validate();
         $this->normalizeRegionFields($data);
         $this->normalizeAge($data);
         $match = $matcher->match($data);
@@ -551,7 +559,7 @@ class PendaftaranYatimDhuafaController extends Controller
 
     private function activeYear(): int
     {
-        return max((int) now()->year, (int) (SantunanParticipation::query()->max('tahun_program') ?: now()->year));
+        return app(SantunanProgramYearService::class)->activeYear();
     }
 
     private function yearOptions(int $selectedYear, bool $includeNextYear = false): array
@@ -561,9 +569,7 @@ class PendaftaranYatimDhuafaController extends Controller
 
     private function availableYears(): array
     {
-        return collect(config('santunan.available_years', []))->map(fn ($year) => (int) $year)
-            ->filter(fn (int $year) => $year >= 2000 && $year <= 2100)
-            ->unique()->sortDesc()->values()->all();
+        return app(SantunanProgramYearService::class)->availableYears();
     }
 
     private function registrationRules(?int $fixedYear = null): array
@@ -645,6 +651,7 @@ class PendaftaranYatimDhuafaController extends Controller
                             'total' => $coordinatorRecords->count(),
                             'recipients' => $coordinatorRecords->values()->map(fn ($row) => [
                                 'id' => $row->id, 'nama_lengkap' => $row->nama_lengkap, 'nama_panggilan' => $row->nama_panggilan,
+                                'tahun_terdaftar' => $row->tahun_terdaftar,
                                 'jenis_kelamin' => $row->jenis_kelamin, 'tanggal_lahir' => $row->tanggal_lahir?->format('d/m/Y'),
                                 'umur' => $ages->evaluate($row, $setting)['age'] ?? $this->formatUmur($row),
                                 'kategori' => $row->kategori,
