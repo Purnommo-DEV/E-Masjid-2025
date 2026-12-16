@@ -30,6 +30,7 @@ class ExcelYatimDhuafaController extends Controller
             'file' => ['required', 'mimes:xlsx,xls'],
         ]);
         $targetYear = app(SantunanProgramYearService::class)->registrationYear($request);
+        $ageSetting = app(SantunanAgeValidationService::class)->settingForYear($targetYear);
 
         try {
             $sheet = IOFactory::load($request->file('file'))->getActiveSheet();
@@ -53,7 +54,7 @@ class ExcelYatimDhuafaController extends Controller
                     continue;
                 }
 
-                $row = $this->readImportRow($sheet, $rowNumber, $targetYear, $errors);
+                $row = $this->readImportRow($sheet, $rowNumber, $targetYear, $errors, $ageSetting);
                 if ($row === null) {
                     continue;
                 }
@@ -241,7 +242,7 @@ class ExcelYatimDhuafaController extends Controller
         ]);
     }
 
-    private function readImportRow($sheet, int $rowNumber, int $targetYear, array &$errors): ?array
+    private function readImportRow($sheet, int $rowNumber, int $targetYear, array &$errors, \App\Models\SantunanRamadhanAgeSetting $ageSetting): ?array
     {
         $value = fn (string $column) => trim((string) $sheet->getCell($column.$rowNumber)->getFormattedValue());
         $kategori = strtolower($value('A'));
@@ -270,27 +271,26 @@ class ExcelYatimDhuafaController extends Controller
             try {
                 $birth = is_numeric($birthCell)
                     ? Carbon::instance(ExcelDate::excelToDateTimeObject($birthCell))
-                    : Carbon::createFromFormat('d/m/Y', (string) $birthCell);
+                    : Carbon::createFromFormat('!d/m/Y', trim((string) $birthCell));
+                if (! is_numeric($birthCell) && $birth->format('d/m/Y') !== trim((string) $birthCell)) {
+                    throw new \InvalidArgumentException('Tanggal tidak valid.');
+                }
             } catch (Throwable) {
                 $errors[] = "Baris {$rowNumber} — {$nama}: format tanggal salah (gunakan dd/mm/yyyy)";
 
                 return null;
             }
-            if ($birth->isFuture() || $birth->diff(now())->y >= 14) {
-                $errors[] = "Baris {$rowNumber} — {$nama}: tanggal lahir atau usia tidak valid";
+        }
+        $ages = app(SantunanAgeValidationService::class);
+        try {
+            $normalized = $ages->normalizeRegistration(['kategori' => $kategori, 'tanggal_lahir' => $birth?->toDateString(),
+                'umur' => $value('F'), 'umur_satuan' => strtolower($value('G'))], $ageSetting);
+            $age = $normalized['umur'];
+            $unit = $normalized['umur_satuan'];
+        } catch (ValidationException $exception) {
+            $errors[] = "Baris {$rowNumber} — {$nama}: ".implode(' ', \Illuminate\Support\Arr::flatten($exception->errors()));
 
-                return null;
-            }
-            $diff = $birth->diff(now());
-            [$age, $unit] = $diff->y > 0 ? [$diff->y, 'tahun'] : ($diff->m > 0 ? [$diff->m, 'bulan'] : [max($diff->d, 1), 'hari']);
-        } else {
-            $age = (int) $value('F');
-            $unit = strtolower($value('G'));
-            if ($age < 0 || ! in_array($unit, ['tahun', 'bulan', 'hari'], true) || ($unit === 'tahun' && $age > 13)) {
-                $errors[] = "Baris {$rowNumber} — {$nama}: isi tanggal lahir atau umur dan satuan yang valid";
-
-                return null;
-            }
+            return null;
         }
 
         return [

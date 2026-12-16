@@ -75,7 +75,7 @@
                                         </li>
                                         <li class="flex items-center gap-2">
                                             <span class="text-emerald-600">✔</span>
-                                            Usia maksimal <strong>13 tahun</strong>
+                                            Batas kelayakan santunan <strong>13 tahun 11 bulan 0 hari (inklusif)</strong>. Peserta di atas batas usia tetap dapat mendaftar.
                                         </li>
                                     </ul>
                                 </div>
@@ -224,11 +224,11 @@
 
                             <div class="form-control">
                                 <label class="label pb-1">
-                                    <span class="label-text font-semibold text-slate-800">Umur Saat Ini <span class="text-red-500">*</span></span>
+                                    <span class="label-text font-semibold text-slate-800">Umur pada Tanggal Acuan Program <span class="text-red-500">*</span></span>
                                 </label>
                                 <div class="relative flex items-center gap-3">
                                     <!-- Input umur tetap editable seperti semula -->
-                                    <input type="number" name="umur" id="umur" min="0" max="13" required
+                                    <input type="number" name="umur" id="umur" min="0" required
                                            class="w-full px-12 py-3.5 rounded-xl border-2 border-slate-300
                                                   focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200
                                                   transition-all duration-300 outline-none placeholder-slate-400 text-slate-900 bg-white"
@@ -380,6 +380,8 @@
 </section>
 @endsection
 
+@include('masjid.mrj.guest.pendaftaran.age-helper')
+@php($ageBounds = app(\App\Services\SantunanAgeValidationService::class)->bounds($ageSetting))
 @push('scripts')
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <script>
@@ -394,9 +396,11 @@ $(document).ready(function () {
     const umurDetailBadge = $('#umurDetailBadge');
     const umurSatuan = $('#umur_satuan');
     const umurFullDetail = $('#umurFullDetail');
+    const ageBounds = @json($ageBounds);
 
     // Masking input tanggal
     tglInput.on('input', function(e) {
+        this.setCustomValidity('');
         let value = e.target.value.replace(/\D/g, '');
         if (value.length > 8) value = value.substring(0, 8);
         if (value.length > 4) value = value.substring(0,2) + '/' + value.substring(2,4) + '/' + value.substring(4);
@@ -413,7 +417,7 @@ $(document).ready(function () {
             hitungUmurDetail();
         } else {
             tglHidden.val('');
-            umurInput.val('');
+            umurInput.val('').prop('readonly', false);
             umurSatuan.prop('disabled', false).removeClass('hidden');
             syncManualAgeLimit();
             umurHelper.text('Akan otomatis ter-update jika tanggal lahir diisi');
@@ -423,10 +427,12 @@ $(document).ready(function () {
     });
 
     function syncManualAgeLimit() {
-        const unit = umurSatuan.val();
-        umurInput.attr('max', unit === 'bulan' ? 167 : (unit === 'hari' ? 5000 : 13));
+        umurInput.removeAttr('max');
     }
-    umurSatuan.off('change.santunanAgeUnit').on('change.santunanAgeUnit', syncManualAgeLimit);
+    umurSatuan.off('change.santunanAgeUnit').on('change.santunanAgeUnit', function () {
+        syncManualAgeLimit();
+        if (!tglHidden.val()) umurInput.trigger('input');
+    });
 
     // Fungsi hitung umur detail + badge (tahun + bulan + hari)
     function hitungUmurDetail() {
@@ -439,24 +445,14 @@ $(document).ready(function () {
             return;
         }
 
-        const birthDate = new Date(value);
-        const today = new Date();
-
-        let years  = today.getFullYear() - birthDate.getFullYear();
-        let months = today.getMonth() - birthDate.getMonth();
-        let days   = today.getDate() - birthDate.getDate();
-
-        if (months < 0 || (months === 0 && days < 0)) {
-            years--;
-            months += 12;
+        const evaluation = window.SantunanAge.evaluate(value, ageBounds);
+        tglInput[0].setCustomValidity(evaluation.input_valid ? '' : evaluation.error);
+        if (evaluation.years === undefined) {
+            umurInput.val(''); umurHelper.text(evaluation.error).addClass('text-red-600');
+            umurDetailBadge.addClass('hidden'); return;
         }
-
-        if (days < 0) {
-            months--;
-            const lastDayPrevMonth =
-                new Date(today.getFullYear(), today.getMonth(), 0).getDate();
-            days += lastDayPrevMonth;
-        }
+        const {years, months, days} = evaluation;
+        umurInput.prop('readonly', true);
 
         // ===============================
         // Set input umur utama
@@ -468,9 +464,10 @@ $(document).ready(function () {
             umurInput.val(months);
             umurSatuan.val('bulan').addClass('hidden');
         } else {
-            umurInput.val(0);
+            umurInput.val(days);
             umurSatuan.val('hari').addClass('hidden');
         }
+        syncManualAgeLimit();
 
         // ===============================
         // Badge tetap hanya satuan
@@ -495,16 +492,16 @@ $(document).ready(function () {
             .text(fullText);
 
         // ===============================
-        // VALIDASI MAKSIMAL 13 TAHUN 11 BULAN XXX HARI
+        // Batas tanggal lahir berasal dari helper backend yang sama.
         // ==============================
-        const isValid = years <= 13;
+        const isValid = evaluation.valid;
 
         if (!isValid) {
 
             umurHelper
                 .removeClass('text-emerald-600')
                 .addClass('text-red-600')
-                .text(`Usia melebihi batas maksimal (13 Tahun 11 Bulan)`);
+                .text(evaluation.error);
 
             umurFullDetail
                 .removeClass('text-emerald-600')
@@ -519,7 +516,7 @@ $(document).ready(function () {
             umurHelper
                 .removeClass('text-red-600')
                 .addClass('text-emerald-600')
-                .text('Umur dihitung otomatis dari tanggal lahir');
+                .text(`Umur dihitung pada tanggal acuan ${ageBounds.reference_date}; batas kelayakan santunan ${ageBounds.limit_label}.`);
 
             umurFullDetail
                 .removeClass('text-red-600')
@@ -544,6 +541,10 @@ $(document).ready(function () {
                 .text('Umur diisi manual, silakan pilih satuan')
                 .removeClass('text-red-600')
                 .addClass('text-amber-700');
+            const limit = ageBounds.manual_limits[umurSatuan.val()];
+            if (limit !== undefined && Number(val) > limit) {
+                umurHelper.text(`Usia manual melebihi batas kelayakan santunan ${ageBounds.limit_label}. Pendaftaran tetap dapat dilanjutkan; data akan diverifikasi.`);
+            }
             umurDetailBadge.addClass('hidden');
             return;
         }
@@ -568,7 +569,8 @@ $(document).ready(function () {
     // Reset form
     $('#form-pendaftaran').on('reset', function() {
         setTimeout(() => {
-            umurInput.val('');
+            tglInput[0].setCustomValidity('');
+            umurInput.val('').prop('readonly', false);
             umurHelper.text('Akan otomatis ter-update jika tanggal lahir diisi')
                       .removeClass('text-red-600 text-amber-700');
             umurDetailBadge.addClass('hidden');
@@ -608,6 +610,11 @@ $(document).ready(function () {
                 confirmButtonColor: '#dc2626'
             });
             return;
+        }
+
+        if (tglHidden.val()) {
+            const evaluation = window.SantunanAge.evaluate(tglHidden.val(), ageBounds);
+            if (!evaluation.input_valid) { Swal.fire('Tanggal lahir tidak valid', evaluation.error, 'warning'); return; }
         }
 
         registrationSubmitting = true;

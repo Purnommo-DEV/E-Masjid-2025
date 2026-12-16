@@ -8,6 +8,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use IntlDateFormatter;
+use Illuminate\Validation\ValidationException;
 
 class SantunanAgeValidationService
 {
@@ -15,6 +16,9 @@ class SantunanAgeValidationService
     public const ELIGIBLE = 'memenuhi_batas_umur';
     public const OVER_LIMIT = 'melebihi_batas_umur';
     public const NEEDS_VERIFICATION = 'perlu_verifikasi';
+    public const MAX_YEARS = 13;
+    public const MAX_MONTHS = 11;
+    public const LIMIT_LABEL = '13 tahun 11 bulan 0 hari (inklusif)';
 
     public function settingForYear(int $year): SantunanRamadhanAgeSetting
     {
@@ -29,9 +33,9 @@ class SantunanAgeValidationService
             'tahun_program' => $year,
             'period_key' => 'ramadhan-'.$ramadan['hijri_year'],
             'periode_ramadhan' => 'Ramadhan '.$ramadan['hijri_year'].' H',
-            'tanggal_acuan' => $year === 2027 ? '2027-02-08' : $ramadan['start_date'],
-            'batas_tahun' => 13,
-            'batas_bulan' => 11,
+            'tanggal_acuan' => $ramadan['start_date'],
+            'batas_tahun' => self::MAX_YEARS,
+            'batas_bulan' => self::MAX_MONTHS,
         ]);
     }
 
@@ -54,8 +58,8 @@ class SantunanAgeValidationService
                     'period_key' => $default->period_key,
                     'periode_ramadhan' => $default->periode_ramadhan,
                     'tanggal_acuan' => $date,
-                    'batas_tahun' => 13,
-                    'batas_bulan' => 11,
+                    'batas_tahun' => self::MAX_YEARS,
+                    'batas_bulan' => self::MAX_MONTHS,
                 ]);
             }
             SantunanRamadhanAgeSettingHistory::query()->create([
@@ -82,15 +86,14 @@ class SantunanAgeValidationService
         }
 
         $birth = $this->birthDate($record->tanggal_lahir);
-        $reference = CarbonImmutable::parse($setting->tanggal_acuan);
+        $reference = CarbonImmutable::parse($setting->tanggal_acuan)->startOfDay();
         if (! $birth || $birth->greaterThan($reference)) {
             return ['status' => self::NEEDS_VERIFICATION, 'label' => 'Perlu verifikasi', 'age' => null];
         }
 
         $diff = $birth->diff($reference);
         $age = $diff->y.' tahun '.$diff->m.' bulan'.($diff->d ? ' '.$diff->d.' hari' : '');
-        $cutoff = $reference->subYearsNoOverflow($setting->batas_tahun)->subMonthsNoOverflow($setting->batas_bulan);
-        $status = $birth->lessThan($cutoff) ? self::OVER_LIMIT : self::ELIGIBLE;
+        $status = $this->exceedsLimit($diff) ? self::OVER_LIMIT : self::ELIGIBLE;
 
         return [
             'status' => $status,
@@ -102,8 +105,7 @@ class SantunanAgeValidationService
     public function applyStatusFilter(Builder $query, string $status, SantunanRamadhanAgeSetting $setting): Builder
     {
         $reference = CarbonImmutable::parse($setting->tanggal_acuan)->toDateString();
-        $cutoff = CarbonImmutable::parse($setting->tanggal_acuan)
-            ->subYearsNoOverflow($setting->batas_tahun)->subMonthsNoOverflow($setting->batas_bulan)->toDateString();
+        $cutoff = $this->earliestBirth($setting)->toDateString();
 
         $query->whereIn('santunan_participations.kategori', self::CATEGORIES);
 
@@ -126,7 +128,7 @@ class SantunanAgeValidationService
             return null;
         }
         try {
-            return CarbonImmutable::parse($value);
+            return CarbonImmutable::parse($value)->startOfDay();
         } catch (\Throwable) {
             return null;
         }
@@ -144,6 +146,57 @@ class SantunanAgeValidationService
             $date = $date->addDay();
         }
 
-        return ['hijri_year' => $year - 579, 'start_date' => CarbonImmutable::create($year, 2, 1)->toDateString()];
+        throw new \RuntimeException('Tanggal acuan Ramadhan tidak dapat ditentukan untuk tahun program '.$year.'.');
+    }
+
+    private function exceedsLimit(\DateInterval $age): bool
+    {
+        return $age->y > self::MAX_YEARS || ($age->y === self::MAX_YEARS
+            && ($age->m > self::MAX_MONTHS || ($age->m === self::MAX_MONTHS && $age->d > 0)));
+    }
+
+    private function earliestBirth(SantunanRamadhanAgeSetting $setting): CarbonImmutable
+    {
+        $reference = CarbonImmutable::parse($setting->tanggal_acuan)->startOfDay();
+        $cutoff = $reference->subYearsNoOverflow(self::MAX_YEARS)->subMonthsNoOverflow(self::MAX_MONTHS);
+        // Align the SQL/browser date boundary with DateInterval at month ends and leap days.
+        while ($this->exceedsLimit($cutoff->diff($reference))) { $cutoff = $cutoff->addDay(); }
+        while (! $this->exceedsLimit($cutoff->subDay()->diff($reference))) { $cutoff = $cutoff->subDay(); }
+
+        return $cutoff;
+    }
+
+    public function bounds(SantunanRamadhanAgeSetting $setting): array
+    {
+        $reference = CarbonImmutable::parse($setting->tanggal_acuan)->startOfDay();
+        $cutoff = $this->earliestBirth($setting);
+
+        return ['reference_date' => $reference->toDateString(), 'earliest_birth_date' => $cutoff->toDateString(),
+            'limit_label' => self::LIMIT_LABEL, 'manual_limits' => ['tahun' => self::MAX_YEARS,
+                'bulan' => self::MAX_YEARS * 12 + self::MAX_MONTHS, 'hari' => (int) $cutoff->diffInDays($reference)]];
+    }
+
+    public function normalizeRegistration(array $data, SantunanRamadhanAgeSetting $setting): array
+    {
+        if (filled($data['tanggal_lahir'] ?? null)) {
+            $birth = $this->birthDate($data['tanggal_lahir']);
+            $reference = CarbonImmutable::parse($setting->tanggal_acuan)->startOfDay();
+            if (! $birth || $birth->greaterThan($reference)) {
+                throw ValidationException::withMessages(['tanggal_lahir' => 'Tanggal lahir harus valid dan tidak melewati tanggal acuan program.']);
+            }
+            $diff = $birth->diff($reference);
+            [$data['umur'], $data['umur_satuan']] = $diff->y > 0 ? [$diff->y, 'tahun']
+                : ($diff->m > 0 ? [$diff->m, 'bulan'] : [$diff->d, 'hari']);
+
+            return $data;
+        }
+        $unit = $data['umur_satuan'] ?? '';
+        $age = $data['umur'] ?? null;
+        if (! in_array($unit, ['tahun', 'bulan', 'hari'], true) || filter_var($age, FILTER_VALIDATE_INT) === false
+            || (int) $age < 0 || (int) $age > 4294967295) {
+            throw ValidationException::withMessages(['umur' => 'Isi tanggal lahir atau umur bilangan bulat nonnegatif dan satuan yang valid.']);
+        }
+        // Approximate manual age never establishes coupon eligibility or a synthetic birth date.
+        return $data;
     }
 }

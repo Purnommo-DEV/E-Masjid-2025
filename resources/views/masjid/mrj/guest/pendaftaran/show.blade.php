@@ -56,7 +56,7 @@
                         <h2 id="ageValidationHeading" class="mt-1 text-xl font-bold text-slate-900">
                             <span id="agePeriodLabel">{{ $ageSetting->periode_ramadhan }}</span>
                         </h2>
-                        <p class="mt-2 text-sm text-slate-600">Tanggal acuan aktif: <strong id="activeReferenceDate">{{ $ageSetting->tanggal_acuan->format('d/m/Y') }}</strong>. Batas usia 13 tahun 11 bulan.</p>
+                        <p class="mt-2 text-sm text-slate-600">Tanggal acuan aktif: <strong id="activeReferenceDate">{{ $ageSetting->tanggal_acuan->format('d/m/Y') }}</strong>. Batas kelayakan santunan 13 tahun 11 bulan 0 hari (inklusif). Pendaftaran dan verifikasi data tetap diperbolehkan di atas batas usia.</p>
                         <p id="ageConfigurationStatus" class="mt-1 text-xs font-semibold {{ $ageSetting->exists ? 'text-emerald-700' : 'text-amber-700' }}">
                             {{ $ageSetting->exists ? 'Konfigurasi tersimpan.' : 'Belum dikonfigurasi — tanggal yang tampil adalah default sementara dan belum tersimpan.' }}
                         </p>
@@ -969,6 +969,8 @@
     </dialog>
 @endsection
 
+@include('masjid.mrj.guest.pendaftaran.age-helper')
+@php($ageBounds = app(\App\Services\SantunanAgeValidationService::class)->bounds($ageSetting))
 @push('scripts')
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <script src="https://cdn.datatables.net/1.13.7/js/jquery.dataTables.min.js"></script>
@@ -986,6 +988,7 @@
     let groupedDirty = true;
     let groupedLoaded = false;
     let lastSelectedSatuan = '';
+    let editAgeBounds = @json($ageBounds);
     const selectedParticipations = new Set();
     let verificationBusy = false;
     let verificationSummaryRequest = null;
@@ -1778,6 +1781,10 @@
     }
 
     function renderAgeSummary(response) {
+        if (response.setting.age_bounds && Number($('#editYear').val()) === Number(response.setting.tahun_program)) {
+            editAgeBounds = response.setting.age_bounds;
+            if ($('#editTanggalLahirHidden').val()) hitungDanTampilkanBadge();
+        }
         $('#agePeriodLabel').text(response.setting.periode_ramadhan);
         $('#activeReferenceDate').text(response.setting.tanggal_acuan_display);
         syncAgeReferenceDate(response.setting.tanggal_acuan);
@@ -2108,6 +2115,7 @@
         // Simpan pilihan satuan terakhir
         satuan.off('change').on('change', function() {
             lastSelectedSatuan = $(this).val();
+            if (!tglHidden.val()) umur.trigger('input');
         });
 
         // Input manual umur
@@ -2115,7 +2123,14 @@
             if (tglHidden.val() !== '') return;
 
             if ($(this).val().trim() !== '') {
-                helper.text('Umur manual → pilih satuan di sebelah')
+                const value = Number($(this).val());
+                const limit = editAgeBounds?.manual_limits?.[satuan.val()];
+                if (!Number.isInteger(value) || value < 0 || limit === undefined || value > limit) {
+                    helper.text(`Periksa umur manual. Batas kelayakan santunan ${editAgeBounds.limit_label}; usia di atas batas tetap dapat disimpan dan diverifikasi datanya.`)
+                        .addClass('text-red-600').removeClass('text-amber-700');
+                    badge.addClass('hidden'); return;
+                }
+                helper.text('Umur manual perlu verifikasi tanggal lahir; batas kelayakan santunan ' + editAgeBounds.limit_label)
                       .addClass('text-amber-700').removeClass('text-red-600');
                 badge.addClass('hidden');
             } else {
@@ -2137,23 +2152,15 @@
             return;
         }
 
-        const [birthYear, birthMonth, birthDay] = dateStr.split('-').map(Number);
-        const birth = new Date(birthYear, birthMonth - 1, birthDay);
-        const today = new Date();
-
-        if (isNaN(birth.getTime()) || birth > today) {
-            helper.addClass('text-red-600').text('Tanggal lahir tidak valid atau di masa depan');
+        const evaluation = window.SantunanAge.evaluate(dateStr, editAgeBounds);
+        if (evaluation.years === undefined) {
+            helper.addClass('text-red-600').text(evaluation.error);
             badge.addClass('hidden');
             umur.prop('readonly', false);
             return;
         }
 
-        let years  = today.getFullYear() - birth.getFullYear();
-        let months = today.getMonth() - birth.getMonth();
-        let days   = today.getDate() - birth.getDate();
-
-        if (months < 0 || (months === 0 && days < 0)) { years--; months += 12; }
-        if (days < 0) { months--; days += new Date(today.getFullYear(), today.getMonth(), 0).getDate(); }
+        const {years, months, days} = evaluation;
 
         // Tentukan nilai umur & satuan badge
         let nilaiUtama = years;
@@ -2172,6 +2179,7 @@
         }
 
         umur.val(nilaiUtama).prop('readonly', true);
+        $('#editUmurSatuan').val(years >= 1 ? 'tahun' : (months >= 1 ? 'bulan' : 'hari'));
 
         // Badge hanya satuan
         badge.text(satuanBadge)
@@ -2179,12 +2187,12 @@
              .addClass('badge-success');
 
         // Validasi
-        if (years > 13) {
-            helper.addClass('text-red-600').text('Usia melebihi 13 tahun (tidak memenuhi kriteria)');
+        if (!evaluation.valid) {
+            helper.addClass('text-red-600').text(evaluation.error);
             badge.removeClass('badge-success').addClass('badge-error');
         } else {
             helper.removeClass('text-red-600 text-amber-700')
-                  .text('Umur dihitung otomatis dari tanggal lahir');
+                  .text(`Umur pada acuan ${editAgeBounds.reference_date}; batas kelayakan santunan ${editAgeBounds.limit_label}.`);
         }
     }
 
@@ -2293,6 +2301,7 @@
                 $('#editCatatan').val(row.catatan_tambahan || '');
 
                 // Tanggal lahir
+                editAgeBounds = row.age_bounds;
                 const tglDisplay = row.tanggal_lahir ? formatDateIdFromApi(row.tanggal_lahir) : '';
                 $('#editTanggalLahirText').val(tglDisplay);
                 $('#editTanggalLahirHidden').val(row.tanggal_lahir ? String(row.tanggal_lahir).slice(0, 10) : '');

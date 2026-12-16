@@ -152,8 +152,9 @@ class PendaftaranYatimDhuafaController extends Controller
         $view = config('santunan.registration_open', true) ? 'index' : 'indexClose';
         $selectedYear = $this->activeYear();
         $yearOptions = [$selectedYear];
+        $ageSetting = app(SantunanAgeValidationService::class)->settingForYear($selectedYear);
 
-        return view('masjid.'.masjid().'.guest.pendaftaran.'.$view, compact('selectedYear', 'yearOptions'));
+        return view('masjid.'.masjid().'.guest.pendaftaran.'.$view, compact('selectedYear', 'yearOptions', 'ageSetting'));
     }
 
     public function filterOptions(Request $request): JsonResponse
@@ -248,6 +249,7 @@ class PendaftaranYatimDhuafaController extends Controller
 
         $result = DB::transaction(function () use ($sourceYear, $targetYear, $ids): array {
             $records = SantunanParticipation::query()
+                ->with('person')
                 ->where('tahun_program', $sourceYear)
                 ->whereIn('id', $ids)
                 ->lockForUpdate()
@@ -261,6 +263,8 @@ class PendaftaranYatimDhuafaController extends Controller
 
             $created = 0;
             $alreadyExists = 0;
+            $ages = app(SantunanAgeValidationService::class);
+            $ageSetting = $ages->settingForYear($targetYear);
 
             foreach ($records as $record) {
                 if (SantunanParticipation::query()->where('person_id', $record->person_id)->where('tahun_program', $targetYear)->exists()) {
@@ -270,6 +274,12 @@ class PendaftaranYatimDhuafaController extends Controller
                 }
 
                 $copy = $record->replicate(['legacy_registration_id', 'verified_at', 'verified_by']);
+                $normalizedAge = $ages->normalizeRegistration([
+                    'kategori' => $record->kategori, 'tanggal_lahir' => $record->tanggal_lahir?->toDateString(),
+                    'umur' => $record->umur, 'umur_satuan' => $record->umur_satuan,
+                ], $ageSetting);
+                $copy->umur = $normalizedAge['umur'];
+                $copy->umur_satuan = $normalizedAge['umur_satuan'];
                 $copy->tahun_program = $targetYear;
                 $copy->legacy_registration_id = null;
                 $copy->status = 'baru';
@@ -407,6 +417,7 @@ class PendaftaranYatimDhuafaController extends Controller
 
         return response()->json(array_merge($record->toArray(), [
             'tanggal_lahir' => $record->tanggal_lahir?->format('Y-m-d'),
+            'age_bounds' => app(SantunanAgeValidationService::class)->bounds(app(SantunanAgeValidationService::class)->settingForYear($record->tahun_program)),
             'verified_years' => SantunanParticipation::where('person_id', $record->person_id)->whereNotNull('verified_at')->orderBy('tahun_program')->pluck('tahun_program'),
         ]));
     }
@@ -588,7 +599,7 @@ class PendaftaranYatimDhuafaController extends Controller
             'sumber_informasi' => ['required', 'string', 'min:2', 'max:255'],
             'source_id' => ['nullable', 'integer', 'min:1'],
             'tanggal_lahir' => ['nullable', 'date'],
-            'umur' => ['nullable', 'integer', 'min:0', 'max:5000'],
+            'umur' => ['nullable', 'integer', 'min:0'],
             'umur_satuan' => ['nullable', Rule::in(['tahun', 'bulan', 'hari'])],
             'jenis_kelamin' => ['required', Rule::in(['L', 'P'])],
             'alamat' => ['required', 'string', 'min:2', 'max:255'],
@@ -604,19 +615,8 @@ class PendaftaranYatimDhuafaController extends Controller
 
     private function normalizeAge(array &$data): void
     {
-        if (filled($data['tanggal_lahir'] ?? null)) {
-            $birth = Carbon::parse($data['tanggal_lahir']);
-            $diff = $birth->diff(now());
-            [$data['umur'], $data['umur_satuan']] = $diff->y > 0
-                ? [$diff->y, 'tahun']
-                : ($diff->m > 0 ? [$diff->m, 'bulan'] : [max($diff->d, 1), 'hari']);
-
-            return;
-        }
-
-        if (! isset($data['umur'], $data['umur_satuan'])) {
-            throw ValidationException::withMessages(['umur' => 'Umur dan satuan wajib diisi jika tanggal lahir tidak diketahui.']);
-        }
+        $ages = app(SantunanAgeValidationService::class);
+        $data = $ages->normalizeRegistration($data, $ages->settingForYear((int) $data['tahun_program']));
     }
 
     private function personData(array $data): array
@@ -728,7 +728,8 @@ class PendaftaranYatimDhuafaController extends Controller
             'periode_ramadhan' => $setting->periode_ramadhan,
             'tanggal_acuan' => $setting->tanggal_acuan->toDateString(),
             'tanggal_acuan_display' => $setting->tanggal_acuan->format('d/m/Y'),
-            'batas_usia' => $setting->batas_tahun.' tahun '.$setting->batas_bulan.' bulan',
+            'batas_usia' => SantunanAgeValidationService::LIMIT_LABEL,
+            'age_bounds' => app(SantunanAgeValidationService::class)->bounds($setting),
             'configured' => $setting->exists,
         ];
     }
