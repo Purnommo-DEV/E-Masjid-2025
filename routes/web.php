@@ -243,6 +243,17 @@ Route::post('/set-location', [HomeController::class, 'setLocation'])
     ->name('set.location');
 
 Route::prefix('santunan-ramadhan')->name('santunan-ramadhan.')->group(function () {
+    Route::prefix('proposals')->name('proposals.')->controller(\App\Http\Controllers\User\SantunanProposalController::class)->group(function () {
+        Route::get('/', 'page')->name('index');
+        Route::get('/data', 'data')->name('data');
+        Route::post('/export', 'export')->name('export');
+        Route::post('/review', 'review')->name('review');
+        Route::post('/decision', 'decide')->middleware('throttle:10,1')->name('decision');
+        Route::post('/', 'store')->middleware('throttle:20,1')->name('store');
+        Route::get('/{id}', 'show')->whereNumber('id')->name('show');
+        Route::put('/{id}', 'update')->whereNumber('id')->name('update');
+        Route::delete('/{id}', 'destroy')->whereNumber('id')->name('destroy');
+    });
     Route::get('/coupons', [\App\Http\Controllers\User\SantunanCouponController::class, 'index'])->name('coupons.index');
     Route::post('/coupons/preview', [\App\Http\Controllers\User\SantunanCouponController::class, 'preview'])->name('coupons.preview');
     Route::post('/coupons/save', [\App\Http\Controllers\User\SantunanCouponController::class, 'save'])->middleware('throttle:10,1')->name('coupons.save');

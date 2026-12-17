@@ -102,22 +102,20 @@ class SantunanAgeValidationService
         ];
     }
 
-    public function applyStatusFilter(Builder $query, string $status, SantunanRamadhanAgeSetting $setting): Builder
+    public function applyStatusFilter(Builder $query, string $status, SantunanRamadhanAgeSetting $setting,
+        string $birthColumn = 'santunan_persons.tanggal_lahir', string $categoryColumn = 'santunan_participations.kategori'): Builder
     {
         $reference = CarbonImmutable::parse($setting->tanggal_acuan)->toDateString();
         $cutoff = $this->earliestBirth($setting)->toDateString();
 
-        $query->whereIn('santunan_participations.kategori', self::CATEGORIES);
+        $query->whereIn($categoryColumn, self::CATEGORIES);
 
         return match ($status) {
-            self::ELIGIBLE => $query->whereNotNull('santunan_persons.tanggal_lahir')
-                ->whereDate('santunan_persons.tanggal_lahir', '<=', $reference)
-                ->whereDate('santunan_persons.tanggal_lahir', '>=', $cutoff),
-            self::OVER_LIMIT => $query->whereNotNull('santunan_persons.tanggal_lahir')
-                ->whereDate('santunan_persons.tanggal_lahir', '<', $cutoff),
+            self::ELIGIBLE => $query->whereNotNull($birthColumn)
+                ->whereDate($birthColumn, '<=', $reference)->whereDate($birthColumn, '>=', $cutoff),
+            self::OVER_LIMIT => $query->whereNotNull($birthColumn)->whereDate($birthColumn, '<', $cutoff),
             self::NEEDS_VERIFICATION => $query->where(fn (Builder $q) => $q
-                ->whereNull('santunan_persons.tanggal_lahir')
-                ->orWhereDate('santunan_persons.tanggal_lahir', '>', $reference)),
+                ->whereNull($birthColumn)->orWhereDate($birthColumn, '>', $reference)),
             default => $query,
         };
     }

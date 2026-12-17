@@ -18,6 +18,7 @@
                 <div>
                     <p class="text-xs font-semibold uppercase tracking-widest text-emerald-600">Program Tahunan</p>
                     <h1 class="mt-1 text-2xl font-extrabold text-slate-900 sm:text-3xl">Santunan Ramadhan</h1>
+                    <a href="{{ route('santunan-ramadhan.proposals.index') }}" class="mt-3 inline-block rounded-xl border border-emerald-600 bg-white px-4 py-2 text-sm font-semibold text-emerald-700">Data Usulan</a>
                     <p class="mt-1 text-sm text-slate-500">Tahun Program <span id="pageYearContext" class="font-semibold text-slate-700">{{ $selectedYear }}</span></p>
                 </div>
 
