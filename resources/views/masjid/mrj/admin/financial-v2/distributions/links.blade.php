@@ -1,8 +1,18 @@
 
 @php
     $editableDraft = $row->status === 'draft' && $row->realization_id === null && $row->finalized_at === null;
-    $deletable = $editableDraft || $row->realization?->transaction?->status === 'reversed';
+
 @endphp
+@if($row->trashed())
+<form method="post" action="{{ route('financial-v2.distributions.restore', $row->id) }}">
+@csrf
+<input type="hidden" name="entity" value="{{ $entity->id }}">
+<input type="hidden" name="program_id" value="{{ request('program_id') }}">
+<input type="hidden" name="archive" value="{{ request('archive', 'active') }}">
+<input type="hidden" name="page" value="{{ request('page', 1) }}">
+<span class="badge badge-ghost">Diarsipkan</span> <button class="btn btn-sm btn-outline">Pulihkan</button>
+</form>
+@else
 <div class="flex flex-wrap items-center gap-3 text-sm" role="group" aria-label="Aksi penyaluran {{ $row->program->name }} periode {{ $row->period_label }}" data-distribution-action-group>
 <a class="link whitespace-nowrap" href="{{ route('financial-v2.distributions.show', ['distribution' => $row->id, 'entity' => $entity->id]) }}">{{ $editableDraft ? 'Detail / edit' : 'Detail' }}</a>
 <button type="button" class="link whitespace-nowrap rounded px-1 font-semibold text-primary hover:opacity-75" onclick="document.getElementById('edit-period-{{ $surface }}-{{ $row->id }}').showModal()">Edit periode</button>
@@ -17,7 +27,8 @@
             <input type="hidden" name="entity" value="{{ $entity->id }}">
             <input type="hidden" name="revision" value="{{ $row->revision }}">
             <input type="hidden" name="program_id" value="{{ request('program_id') }}">
-            <input type="hidden" name="page" value="{{ request('page') }}">
+            <input type="hidden" name="archive" value="{{ request('archive', 'active') }}">
+<input type="hidden" name="page" value="{{ request('page') }}">
             <label class="form-control">
                 <span class="label-text text-sm">Label periode</span>
                 <input required name="period_label" maxlength="100" value="{{ $row->period_label }}" class="input input-bordered w-full" autocomplete="off">
@@ -41,9 +52,7 @@
     <div class="modal-box text-left">
         <h3 class="text-lg font-bold" id="delete-title-{{ $surface }}-{{ $row->id }}">Hapus Penyaluran?</h3>
         <p class="mt-3 font-semibold">“{{ $row->program->name }} — {{ $row->period_label }}”</p>
-        <p class="mt-3 text-sm">Penyaluran akan disembunyikan dari daftar menggunakan soft delete. Daftar penerima, audit trail, dan riwayat transaksi tetap tersimpan.</p>
-        <p class="mt-1 text-sm">Data transaksi keuangan tidak akan dihapus. Saldo, ledger, jurnal, dan data master penerima manfaat tetap utuh.</p>
-        @if(!$deletable)<p class="mt-3 rounded-lg bg-error/10 p-3 text-sm text-error" role="alert">Data POSTED wajib melalui reversal terlebih dahulu. Draft yang sudah memiliki transaksi finansial terkait juga tidak dapat dihapus.</p>@endif
+        <p class="mt-3 text-sm">Apakah Anda yakin ingin menghapus penyaluran ini dari daftar aktif? Riwayat transaksi keuangan tetap tersimpan.</p>
         <div class="modal-action">
             <form method="dialog"><button class="btn btn-ghost">Batal</button></form>
             <form method="post" action="{{ route('financial-v2.distributions.destroy', ['distribution' => $row->id, 'entity' => $entity->id]) }}">
@@ -51,11 +60,14 @@
                 @method('DELETE')
                 <input type="hidden" name="entity" value="{{ $entity->id }}">
                 <input type="hidden" name="program_id" value="{{ request('program_id') }}">
-                <input type="hidden" name="page" value="{{ request('page', 1) }}">
-                <button class="btn btn-error text-white" @disabled(!$deletable)>Hapus penyaluran</button>
+                <input type="hidden" name="archive" value="{{ request('archive', 'active') }}">
+<input type="hidden" name="page" value="{{ request('page', 1) }}">
+                <button class="btn btn-error text-white">Hapus Penyaluran</button>
             </form>
         </div>
     </div>
     <form method="dialog" class="modal-backdrop"><button aria-label="Batal">Batal</button></form>
 </dialog>
 </div>
+
+@endif

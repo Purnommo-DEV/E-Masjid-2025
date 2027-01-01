@@ -19,9 +19,12 @@ class Distribution extends FinancialV2Model
     protected static function booted(): void
     {
         static::updating(function (self $model): void {
-            $stored = self::findOrFail($model->id);
+            if ($model->isDirty('deleted_at')) {
+                DistributionDeletionGuard::assertDeletionWrite();
+            }
+            $stored = self::withTrashed()->findOrFail($model->id);
             if ($stored->status !== 'draft' || $stored->realization_id !== null) {
-                $metadataFields = ['period_label', 'revision', 'updated_by_user_id', 'updated_at'];
+                $metadataFields = ['period_label', 'revision', 'updated_by_user_id', 'updated_at', 'deleted_at'];
                 if (array_diff(array_keys($model->getDirty()), $metadataFields) !== []) {
                     throw new \DomainException('Finalized distribution financial and operational facts are immutable.');
                 }

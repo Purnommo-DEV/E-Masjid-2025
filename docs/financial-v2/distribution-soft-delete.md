@@ -1,33 +1,39 @@
-# Penghapusan penyaluran dengan soft delete
+# Arsip administratif Penyaluran ZISWAF
 
-Aksi Hapus merah tersedia di samping Detail dan Edit periode pada desktop dan mobile. Modal native dialog menampilkan nama program/periode, penjelasan penyimpanan riwayat, tombol Batal, serta konfirmasi penghapusan. Untuk transaksi yang belum direversal, konfirmasi dinonaktifkan; backend tetap memvalidasi ulang database pada setiap DELETE.
+Semua status operasional dan finansial dapat diarsipkan tanpa reversal. Pengarsipan hanya mengisi deleted_at; pemulihan mengosongkan deleted_at. Status finansial, realisasi, nama, periode, penerima, jurnal, ledger, transaksi dan audit lama tidak diubah. Tidak ada automatic reversal atau pembuatan transaksi saat membuat ulang penyaluran.
 
-## Aturan backend
+## Daftar dan tindakan
 
-- Mengikuti autentikasi modul Financial V2 yang sudah tersedia. Endpoint juga mensyaratkan user aktif dalam request, entity aktif, dan kecocokan entity penyaluran serta setiap realisasi/transaksi terkait. Tidak ada UUID entity atau role baru yang dihardcode.
-- DRAFT hanya dapat dihapus bila tanpa realisasi maupun riwayat finansial terkait dan belum final. Draft yang masih menjadi sumber salinan tetap dilindungi oleh aturan lama.
-- Penyaluran dengan transaksi finansial harus memiliki status transaksi dan realisasi REVERSED, jurnal asli posted, serta jurnal reversal posted dari transaksi reversal yang masih posted. Status saja tidak cukup.
-- Seluruh realisasi asli/pengganti pada correction lineage diperiksa. Original REVERSED dengan replacement masih POSTED tetap ditolak.
-- Pemeriksaan dan penghapusan memakai transaksi database serta row locks. Penghapusan kedua menghasilkan 404 tanpa duplikasi audit.
+Filter archive=active (default), archived, all mengatur scope daftar. Data arsip memiliki tombol Pulihkan. Modal Hapus mempertahankan warna merah, nama program/periode, pertanyaan singkat, Batal dan Hapus Penyaluran; semua status dapat dikonfirmasi. Entity, program_id, archive dan page tervalidasi dipertahankan saat redirect.
 
-## Data yang dipertahankan
+Autentikasi dan CSRF mengikuti middleware modul existing. Backend mencari record menurut entity aktif; request milik entity lain ditolak. Soft delete, pemulihan dan create diserialisasi dengan lock entity dan dijalankan dalam transaksi database. Force delete tetap dilarang. Aktivitas dicatat pada distribution.deleted dan distribution.restored dengan actor dan entity.
 
-Migration hanya menambah kolom nullable `deleted_at` pada `financial_v2_distributions`. Penghapusan mengisi kolom tersebut, tidak menghapus penerima operasional atau master penerima, tidak mengubah realization, transaksi, jurnal, ledger, voucher, saldo, dan histori koreksi. Audit `distribution.deleted` memuat actor, entity, snapshot sebelum, serta penanda soft delete. Force delete model ditolak.
+## Periode aktif dan reservasi keuangan
 
-Daftar admin, pencarian edit dan pemilihan sumber salinan memakai scope aktif Eloquent sehingga penyaluran terhapus tidak muncul. Relasi riwayat tetap dapat membaca parent terhapus. Query laporan posted ledger/operasional yang sudah tersedia tetap membaca fakta asli. Rincian dari laporan Jumat tetap dapat dibaca melalui route internal yang menerima record soft-deleted, dengan middleware grant dan pemeriksaan scope laporan yang tetap berlaku.
+Migration 2027_01_01_000002_scope_distribution_period_uniqueness_to_active_records mengganti unique periode lama dengan unique entity/program/rentang tanggal/active_period_guard. Guard generated bernilai 1 untuk aktif dan NULL untuk arsip. Arsip berulang tidak menghalangi UUID baru. Indeks program/deleted_at mempertahankan dukungan foreign key sebelum unique lama dilepas. Constraint unique realization_id tetap dipertahankan.
 
-Redirect DELETE mempertahankan entity, program_id dan page yang tervalidasi.
+Validasi aplikasi hanya memeriksa overlap data aktif, dalam entity yang sama. Pemulihan yang bertabrakan ditolak dengan pesan jelas, tanpa menimpa data. Nama dan periode arsip tidak diganti.
 
-## Migration
+Kandidat dan validasi penautan realisasi memakai withTrashed: realisasi yang dimiliki arsip tetap direservasi. Original dan arsip tidak dapat memakai transaksi yang sama dua kali. Transaksi baru yang benar-benar berbeda tetap memerlukan seluruh validasi Financial V2 yang sudah tersedia. Query laporan tetap membaca fakta historis, termasuk arsip; relasi sejarah dan detail internal laporan tetap dapat membaca record terarsip.
 
-`database/migrations/2027_01_01_000001_add_soft_deletes_to_financial_v2_distributions.php` sudah diterapkan pada database lokal `mrj_prod_okt` setelah pemeriksaan nama database dan environment. Skema test `mrj_test_db` juga disiapkan. Tidak ada penghapusan data aplikasi atau deployment produksi yang dilakukan. Environment lain memerlukan migration ini sebelum kode SoftDeletes diaktifkan.
+Migration sudah diterapkan pada database lokal mrj_prod_okt dan skema uji mrj_test_db, tanpa deployment produksi atau perubahan transaksi historis. Migration dapat melanjutkan kondisi parsial kolom/index yang sudah terbentuk. Database environment lain perlu migration ini sebelum aktivasi fitur.
+
+## Berkas
+
+- app/Domain/FinancialV2/DistributionService.php
+- app/Domain/FinancialV2/DistributionRealizationLinkService.php
+- app/Models/FinancialV2/Distribution.php
+- app/Http/Controllers/FinancialV2/DistributionController.php
+- resources/views/masjid/mrj/admin/financial-v2/distributions/index.blade.php
+- resources/views/masjid/mrj/admin/financial-v2/distributions/links.blade.php
+- routes/web.php
+- database/migrations/2027_01_01_000002_scope_distribution_period_uniqueness_to_active_records.php
+- tests/Feature/FinancialV2/DistributionArchiveTest.php
+- tests/Feature/FinancialV2/DistributionSoftDeleteTest.php
+- tests/Feature/FinancialV2/ZiswafDistributionTest.php
 
 ## Pengujian
 
-Menggunakan runner `.codex-tmp/friday-test-bootstrap.php` pada skema test yang telah disiapkan; semua fixture berada di transaksi test yang di-rollback.
+Runner .codex-tmp/friday-test-bootstrap.php menggunakan mrj_test_db yang telah disiapkan dan rollback fixture setiap test. Tes utama arsip, akses internal dan laporan Jumat: 27 lulus, 254 assertion. Cakupan meliputi semua status, UUID baru, periode duplikat aktif, reservasi realisasi arsip, restore, konflik restore, filter dan redirect, akses lintas entity, audit, serta identitas seluruh snapshot keuangan dan laporan Jumat sebelum/sesudah arsip. Build Vite berhasil. Lint PHP dan whitespace diperiksa.
 
-- 23 tes fitur soft delete, laporan Jumat, dan akses internal lulus (201 assertion).
-- 4 tes regresi penghapusan penyaluran lulus, meliputi draft, status stale/linked, lintas entity, guard model, audit dan referensi salinan.
-- Pemeriksaan snapshot seluruh tabel transaksi, split, jurnal, journal lines, ledger, realisasi, counterparties dan distribution items sebelum/sesudah penghapusan menghasilkan data identik. Seluruh hasil report Jumat sebelum/sesudah juga identik.
-- Suite gabungan: 55 lulus, 7 gagal (463 assertion). Ketujuh kegagalan juga direproduksi ketika model dan DistributionService asli dari HEAD dimuat melalui bootstrap baseline, meliputi ekspektasi pesan status, label kelompok RT/RW, validasi bukti payment, tampilan penautan dan jenis exception lintas entity. Tidak mengubah perilaku finansial untuk memaksa tes lama tersebut lulus.
-- Build Vite, lint PHP, dan pemeriksaan whitespace dijalankan. Log: `storage/logs/distribution-delete-final.log`, `storage/logs/distribution-baseline.log`.
+Log utama: storage/logs/distribution-archive.log. Log regresi gabungan: storage/logs/distribution-archive-full.log. Suite penyaluran lama memiliki tujuh kegagalan baseline yang sudah direproduksi pada kode awal dalam evaluasi sebelumnya (pesan status, label RT/RW, konfigurasi bukti payment, tampilan penautan dan jenis exception); tidak mengubah logika finansial untuk memaksakan kelulusan tes lama tersebut.

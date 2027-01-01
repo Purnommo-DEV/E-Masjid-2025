@@ -24,7 +24,7 @@ final class DistributionRealizationLinkService
     public function candidates(Distribution $distribution): Collection
     {
         $distribution->loadMissing('items.beneficiary');
-        $usedIds = Distribution::query()->whereNotNull('realization_id')->pluck('realization_id');
+        $usedIds = Distribution::withTrashed()->whereNotNull('realization_id')->pluck('realization_id');
 
         return FundRealization::forEntity($distribution->accounting_entity_id)
             ->whereIn('status', self::VALID_REALIZATION_STATUSES)
@@ -83,7 +83,7 @@ final class DistributionRealizationLinkService
                 $realization->setRelation('budgetAllocationVersion', $allocationVersion);
             }
 
-            $usedBy = Distribution::query()->where('realization_id', $realizationId)->lockForUpdate()->first();
+            $usedBy = Distribution::withTrashed()->where('realization_id', $realizationId)->lockForUpdate()->first();
             $this->require(! $usedBy, $usedBy ? 'Realisasi ini sudah ditautkan ke Penyaluran lain: '.$usedBy->title.'.' : 'Realisasi ini sudah ditautkan ke Penyaluran lain.');
 
             $errors = $this->compatibilityErrors($distribution, $realization);

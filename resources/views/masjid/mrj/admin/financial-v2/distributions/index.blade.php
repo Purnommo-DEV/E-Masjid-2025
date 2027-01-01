@@ -6,7 +6,7 @@
 <form method="get" class="flex flex-wrap gap-3 mb-5"><input type="hidden" name="entity" value="{{ $entity->id }}"><label>Program <select class="select select-bordered" name="program_id"><option value="">Semua program</option>
 @foreach($programs as $program)<option value="{{ $program->id }}" 
 @selected(request('program_id') === $program->id)>{{ $program->name }}</option>
-@endforeach</select></label><button class="btn btn-outline">Filter</button></form>
+@endforeach</select></label><label>Status <select class="select select-bordered" name="archive">@foreach(['active' => 'Data Aktif', 'archived' => 'Data Diarsipkan', 'all' => 'Semua Data'] as $value => $label)<option value="{{ $value }}" @selected(request('archive', 'active') === $value)>{{ $label }}</option>@endforeach</select></label><button class="btn btn-outline">Filter</button></form>
 <div class="hidden md:block rounded-2xl bg-base-100 overflow-x-auto"><table class="table"><thead><tr><th>Program / periode</th><th>Penerima</th><th>Total operasional</th><th>Status operasional / finansial</th><th class="w-1/3">Aksi</th></tr></thead><tbody>
 @forelse($distributions as $row)<tr><td>{{ $row->program->name }}<div class="text-sm">{{ $row->period_label }}</div></td><td>{{ $row->items_count }}</td><td>Rp{{ number_format((float) $row->items_sum_amount, 2, ',', '.') }}</td><td>{{ $row->status }} / {{ strtoupper($row->realization?->transaction?->status ?? 'unposted') }}</td><td class="w-1/3 align-top">
 @include('masjid.mrj.admin.financial-v2.distributions.links', ['surface' => 'desktop'])</td></tr>

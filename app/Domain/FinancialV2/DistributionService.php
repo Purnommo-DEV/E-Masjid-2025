@@ -6,9 +6,6 @@ use App\Models\FinancialV2\AccountingEntity;
 use App\Models\FinancialV2\Counterparty;
 use App\Models\FinancialV2\Distribution;
 use App\Models\FinancialV2\Program;
-use App\Models\FinancialV2\FundRealization;
-use App\Models\FinancialV2\FinancialTransaction;
-use App\Models\FinancialV2\Journal;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -113,7 +110,7 @@ final class DistributionService
         ])->validate();
 
         return DB::transaction(function () use ($entityId, $data, $actor) {
-            AccountingEntity::whereKey($entityId)->where('status', 'active')->firstOrFail();
+            AccountingEntity::whereKey($entityId)->where('status', 'active')->lockForUpdate()->firstOrFail();
             Program::forEntity($entityId)->where('status', 'active')->lockForUpdate()->findOrFail($data['program_id']);
             $overlap = Distribution::forEntity($entityId)->where('program_id', $data['program_id'])
                 ->where('starts_on', '<=', $data['ends_on'])->where('ends_on', '>=', $data['starts_on'])->exists();
@@ -334,36 +331,6 @@ final class DistributionService
         DB::transaction(function () use ($entityId, $id, $actor): void {
             AccountingEntity::whereKey($entityId)->where('status', 'active')->lockForUpdate()->firstOrFail();
             $distribution = Distribution::forEntity($entityId)->lockForUpdate()->findOrFail($id);
-            $replacementIds = DB::table('financial_v2_distribution_correction_lineages')
-                ->where('original_distribution_id', $distribution->id)->lockForUpdate()->get();
-            $this->require($replacementIds->every(fn ($row) => $row->accounting_entity_id === $entityId), 'Entity riwayat koreksi tidak sesuai.');
-            $realizationIds = array_values(array_unique(array_filter([
-                $distribution->realization_id, ...$replacementIds->pluck('original_realization_id')->all(), ...$replacementIds->pluck('replacement_realization_id')->all(),
-            ])));
-            if ($realizationIds === []) {
-                $this->require($distribution->status === 'draft' && $distribution->finalized_at === null,
-                    'Hanya draft tanpa transaksi finansial atau penyaluran yang telah direversal dapat dihapus.');
-            }
-            foreach ($realizationIds as $realizationId) {
-                $realization = FundRealization::forEntity($entityId)->lockForUpdate()->findOrFail($realizationId);
-                $transaction = FinancialTransaction::forEntity($entityId)->lockForUpdate()->findOrFail($realization->transaction_id);
-                $this->require($transaction->status === 'reversed' && $realization->status === 'reversed',
-                    'Transaksi finansial masih terkait. Data POSTED wajib melalui reversal terlebih dahulu; draft terkait transaksi tidak dapat dihapus.');
-                $journals = Journal::forEntity($entityId)->where('transaction_id', $transaction->id)->where('journal_status', 'posted')->lockForUpdate()->get();
-                $this->require($journals->isNotEmpty(), 'Jurnal asli tidak ditemukan; penghapusan ditolak.');
-                foreach ($journals as $journal) {
-                    $reversal = Journal::forEntity($entityId)->where('reversal_of_journal_id', $journal->id)
-                        ->where('journal_status', 'posted')->lockForUpdate()->first();
-                    $this->require($reversal !== null, 'Reversal belum memiliki jurnal posted yang sah.');
-                    $reversalTransaction = FinancialTransaction::forEntity($entityId)->lockForUpdate()->findOrFail($reversal->transaction_id);
-                    $this->require($reversalTransaction->status === 'posted', 'Transaksi reversal belum posted atau tidak lagi efektif.');
-                }
-            }
-            $this->require(
-                ! Distribution::query()->where('copied_from_id', $distribution->id)->exists() || $realizationIds !== [],
-                'Penyaluran tidak dapat dihapus karena masih menjadi sumber salinan periode berikutnya.'
-            );
-
             $items = $distribution->items()->lockForUpdate()->get();
             $before = Arr::only($distribution->getAttributes(), [
                 'accounting_entity_id', 'program_id', 'realization_id', 'copied_from_id', 'title',
@@ -381,9 +348,24 @@ final class DistributionService
                 (string) Str::uuid(),
                 $actor,
                 $before,
-                ['deleted' => true, 'deletion_mode' => 'soft', 'realization_ids' => $realizationIds, 'recipients_retained' => true],
+                ['deleted' => true, 'deletion_mode' => 'soft', 'realization_id' => $distribution->realization_id, 'recipients_retained' => true],
             );
             DistributionDeletionGuard::withinDeletion(fn () => $distribution->delete());
+        });
+    }
+
+    public function restoreDistribution(string $entityId, string $id, ?int $actor): void
+    {
+        DB::transaction(function () use ($entityId, $id, $actor): void {
+            AccountingEntity::whereKey($entityId)->where('status', 'active')->lockForUpdate()->firstOrFail();
+            $distribution = Distribution::onlyTrashed()->forEntity($entityId)->lockForUpdate()->findOrFail($id);
+            $conflict = Distribution::forEntity($entityId)->where('program_id', $distribution->program_id)
+                ->where('starts_on', '<=', $distribution->ends_on->toDateString())
+                ->where('ends_on', '>=', $distribution->starts_on->toDateString())->exists();
+            $this->require(! $conflict, 'Penyaluran tidak dapat dipulihkan karena program dan periode bertumpang tindih dengan data aktif. Arsip tetap tersimpan.');
+            $before = ['deleted_at' => $distribution->deleted_at->toDateTimeString(), 'realization_id' => $distribution->realization_id];
+            DistributionDeletionGuard::withinDeletion(fn () => $distribution->restore());
+            $this->audit->record($entityId, 'distribution.restored', 'ziswaf_distribution', $id, (string) Str::uuid(), $actor, $before, ['deleted_at' => null]);
         });
     }
 
