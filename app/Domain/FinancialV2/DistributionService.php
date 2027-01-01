@@ -6,6 +6,9 @@ use App\Models\FinancialV2\AccountingEntity;
 use App\Models\FinancialV2\Counterparty;
 use App\Models\FinancialV2\Distribution;
 use App\Models\FinancialV2\Program;
+use App\Models\FinancialV2\FundRealization;
+use App\Models\FinancialV2\FinancialTransaction;
+use App\Models\FinancialV2\Journal;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -320,20 +323,44 @@ final class DistributionService
         });
     }
 
-    /** Delete an operational draft and its items without touching Financial V2 facts. */
+    /** Backward-compatible entry point; all deletions now retain operational history. */
     public function deleteDraft(string $entityId, string $id, ?int $actor): void
+    {
+        $this->deleteDistribution($entityId, $id, $actor);
+    }
+
+    public function deleteDistribution(string $entityId, string $id, ?int $actor): void
     {
         DB::transaction(function () use ($entityId, $id, $actor): void {
             AccountingEntity::whereKey($entityId)->where('status', 'active')->lockForUpdate()->firstOrFail();
             $distribution = Distribution::forEntity($entityId)->lockForUpdate()->findOrFail($id);
+            $replacementIds = DB::table('financial_v2_distribution_correction_lineages')
+                ->where('original_distribution_id', $distribution->id)->lockForUpdate()->get();
+            $this->require($replacementIds->every(fn ($row) => $row->accounting_entity_id === $entityId), 'Entity riwayat koreksi tidak sesuai.');
+            $realizationIds = array_values(array_unique(array_filter([
+                $distribution->realization_id, ...$replacementIds->pluck('original_realization_id')->all(), ...$replacementIds->pluck('replacement_realization_id')->all(),
+            ])));
+            if ($realizationIds === []) {
+                $this->require($distribution->status === 'draft' && $distribution->finalized_at === null,
+                    'Hanya draft tanpa transaksi finansial atau penyaluran yang telah direversal dapat dihapus.');
+            }
+            foreach ($realizationIds as $realizationId) {
+                $realization = FundRealization::forEntity($entityId)->lockForUpdate()->findOrFail($realizationId);
+                $transaction = FinancialTransaction::forEntity($entityId)->lockForUpdate()->findOrFail($realization->transaction_id);
+                $this->require($transaction->status === 'reversed' && $realization->status === 'reversed',
+                    'Transaksi finansial masih terkait. Data POSTED wajib melalui reversal terlebih dahulu; draft terkait transaksi tidak dapat dihapus.');
+                $journals = Journal::forEntity($entityId)->where('transaction_id', $transaction->id)->where('journal_status', 'posted')->lockForUpdate()->get();
+                $this->require($journals->isNotEmpty(), 'Jurnal asli tidak ditemukan; penghapusan ditolak.');
+                foreach ($journals as $journal) {
+                    $reversal = Journal::forEntity($entityId)->where('reversal_of_journal_id', $journal->id)
+                        ->where('journal_status', 'posted')->lockForUpdate()->first();
+                    $this->require($reversal !== null, 'Reversal belum memiliki jurnal posted yang sah.');
+                    $reversalTransaction = FinancialTransaction::forEntity($entityId)->lockForUpdate()->findOrFail($reversal->transaction_id);
+                    $this->require($reversalTransaction->status === 'posted', 'Transaksi reversal belum posted atau tidak lagi efektif.');
+                }
+            }
             $this->require(
-                $distribution->status === 'draft'
-                    && $distribution->realization_id === null
-                    && $distribution->finalized_at === null,
-                'Penyaluran tidak dapat dihapus karena sudah direalisasikan atau tidak lagi berstatus draft.'
-            );
-            $this->require(
-                ! Distribution::query()->where('copied_from_id', $distribution->id)->exists(),
+                ! Distribution::query()->where('copied_from_id', $distribution->id)->exists() || $realizationIds !== [],
                 'Penyaluran tidak dapat dihapus karena masih menjadi sumber salinan periode berikutnya.'
             );
 
@@ -354,9 +381,8 @@ final class DistributionService
                 (string) Str::uuid(),
                 $actor,
                 $before,
-                ['deleted' => true],
+                ['deleted' => true, 'deletion_mode' => 'soft', 'realization_ids' => $realizationIds, 'recipients_retained' => true],
             );
-            $items->each->delete();
             DistributionDeletionGuard::withinDeletion(fn () => $distribution->delete());
         });
     }

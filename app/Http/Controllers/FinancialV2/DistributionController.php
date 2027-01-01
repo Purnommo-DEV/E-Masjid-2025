@@ -673,11 +673,13 @@ final class DistributionController
 
     public function destroy(Request $request, string $distribution)
     {
+        abort_unless($request->user(), 403);
         $entity = $this->context($request);
-        $this->service->deleteDraft($entity->id, $distribution, $request->user()->id);
+        $filters = $request->validate(['program_id' => 'nullable|uuid', 'page' => 'nullable|integer|min:1']);
+        $this->service->deleteDistribution($entity->id, $distribution, $request->user()->id);
 
-        return redirect()->route('financial-v2.distributions.index', ['entity' => $entity->id])
-            ->with('success', 'Draft penyaluran berhasil dihapus.');
+        return redirect()->route('financial-v2.distributions.index', ['entity' => $entity->id] + $filters)
+            ->with('success', 'Penyaluran berhasil dihapus dari daftar. Riwayat dan data keuangan tetap tersimpan.');
     }
 
     public function item(Request $request, string $distribution, ?string $item = null)

@@ -28,7 +28,7 @@ class DistributionItem extends FinancialV2Model
 
     public function distribution(): BelongsTo
     {
-        return $this->belongsTo(Distribution::class);
+        return $this->belongsTo(Distribution::class)->withTrashed();
     }
 
     public function beneficiary(): BelongsTo

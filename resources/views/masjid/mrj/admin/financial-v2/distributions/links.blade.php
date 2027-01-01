@@ -1,8 +1,12 @@
 
-@php $deletable = $row->status === 'draft' && $row->realization_id === null && $row->finalized_at === null; @endphp
+@php
+    $editableDraft = $row->status === 'draft' && $row->realization_id === null && $row->finalized_at === null;
+    $deletable = $editableDraft || $row->realization?->transaction?->status === 'reversed';
+@endphp
 <div class="flex flex-wrap items-center gap-3 text-sm" role="group" aria-label="Aksi penyaluran {{ $row->program->name }} periode {{ $row->period_label }}" data-distribution-action-group>
-<a class="link whitespace-nowrap" href="{{ route('financial-v2.distributions.show', ['distribution' => $row->id, 'entity' => $entity->id]) }}">{{ $deletable ? 'Detail / edit' : 'Detail' }}</a>
+<a class="link whitespace-nowrap" href="{{ route('financial-v2.distributions.show', ['distribution' => $row->id, 'entity' => $entity->id]) }}">{{ $editableDraft ? 'Detail / edit' : 'Detail' }}</a>
 <button type="button" class="link whitespace-nowrap rounded px-1 font-semibold text-primary hover:opacity-75" onclick="document.getElementById('edit-period-{{ $surface }}-{{ $row->id }}').showModal()">Edit periode</button>
+<button type="button" class="link whitespace-nowrap rounded px-1 font-semibold text-error hover:opacity-75" aria-label="Hapus penyaluran {{ $row->period_label }}" data-delete-distribution-trigger onclick="document.getElementById('delete-distribution-{{ $surface }}-{{ $row->id }}').showModal()">Hapus</button>
 <dialog id="edit-period-{{ $surface }}-{{ $row->id }}" class="modal modal-bottom sm:modal-middle" aria-labelledby="edit-period-title-{{ $surface }}-{{ $row->id }}">
     <div class="modal-box w-full max-w-lg p-5 text-left sm:p-6">
         <form method="dialog"><button class="btn btn-circle btn-ghost btn-sm absolute right-3 top-3" aria-label="Tutup">✕</button></form>
@@ -30,28 +34,28 @@
     </div>
     <form method="dialog" class="modal-backdrop"><button aria-label="Tutup dialog">Tutup</button></form>
 </dialog>
-@if($deletable)
+@if($editableDraft)
 <a class="link whitespace-nowrap" href="{{ route('financial-v2.distributions.index', ['entity' => $entity->id, 'program_id' => $row->program_id, 'copy_previous' => 1, 'next_start' => $row->ends_on->copy()->addDay()->toDateString(), 'next_end' => $row->ends_on->copy()->addDay()->endOfMonth()->toDateString()]) }}#create">Salin ke periode berikutnya</a>
 @endif
-@if($deletable)
-<button type="button" class="link whitespace-nowrap rounded px-1 text-error hover:opacity-75 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-error" aria-label="Hapus draft penyaluran {{ $row->program->name }} periode {{ $row->period_label }}" data-delete-distribution-trigger onclick="this.nextElementSibling.showModal()">Hapus</button>
-<dialog class="modal" data-delete-distribution-dialog aria-labelledby="delete-title-{{ $surface }}-{{ $row->id }}">
+<dialog id="delete-distribution-{{ $surface }}-{{ $row->id }}" class="modal modal-bottom sm:modal-middle" data-delete-distribution-dialog aria-labelledby="delete-title-{{ $surface }}-{{ $row->id }}">
     <div class="modal-box text-left">
-        <h3 class="text-lg font-bold" id="delete-title-{{ $surface }}-{{ $row->id }}">Hapus Draft Penyaluran?</h3>
+        <h3 class="text-lg font-bold" id="delete-title-{{ $surface }}-{{ $row->id }}">Hapus Penyaluran?</h3>
         <p class="mt-3 font-semibold">“{{ $row->program->name }} — {{ $row->period_label }}”</p>
-        <p class="mt-3 text-sm">Draft penyaluran beserta daftar penerima di dalamnya akan dihapus.</p>
-        <p class="mt-1 text-sm">Data transaksi keuangan tidak akan dihapus.</p>
+        <p class="mt-3 text-sm">Penyaluran akan disembunyikan dari daftar menggunakan soft delete. Daftar penerima, audit trail, dan riwayat transaksi tetap tersimpan.</p>
+        <p class="mt-1 text-sm">Data transaksi keuangan tidak akan dihapus. Saldo, ledger, jurnal, dan data master penerima manfaat tetap utuh.</p>
+        @if(!$deletable)<p class="mt-3 rounded-lg bg-error/10 p-3 text-sm text-error" role="alert">Data POSTED wajib melalui reversal terlebih dahulu. Draft yang sudah memiliki transaksi finansial terkait juga tidak dapat dihapus.</p>@endif
         <div class="modal-action">
             <form method="dialog"><button class="btn btn-ghost">Batal</button></form>
             <form method="post" action="{{ route('financial-v2.distributions.destroy', ['distribution' => $row->id, 'entity' => $entity->id]) }}">
                 @csrf
                 @method('DELETE')
                 <input type="hidden" name="entity" value="{{ $entity->id }}">
-                <button class="btn btn-error text-white">Hapus</button>
+                <input type="hidden" name="program_id" value="{{ request('program_id') }}">
+                <input type="hidden" name="page" value="{{ request('page', 1) }}">
+                <button class="btn btn-error text-white" @disabled(!$deletable)>Hapus penyaluran</button>
             </form>
         </div>
     </div>
     <form method="dialog" class="modal-backdrop"><button aria-label="Batal">Batal</button></form>
 </dialog>
-@endif
 </div>

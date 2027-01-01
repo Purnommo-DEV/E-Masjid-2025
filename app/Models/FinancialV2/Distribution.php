@@ -6,9 +6,12 @@ use App\Domain\FinancialV2\DistributionDeletionGuard;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Distribution extends FinancialV2Model
 {
+    use SoftDeletes;
+
     protected $table = 'financial_v2_distributions';
 
     protected $casts = ['starts_on' => 'date', 'ends_on' => 'date', 'finalized_at' => 'datetime'];
@@ -26,8 +29,8 @@ class Distribution extends FinancialV2Model
         });
         static::deleting(function (self $model): void {
             DistributionDeletionGuard::assertDeletionWrite();
-            if ($model->status !== 'draft' || $model->realization_id !== null || $model->finalized_at !== null) {
-                throw new \DomainException('Only an unrealized operational draft distribution may be deleted.');
+            if ($model->isForceDeleting()) {
+                throw new \DomainException('Distribution history must never be physically deleted.');
             }
         });
     }
@@ -49,7 +52,7 @@ class Distribution extends FinancialV2Model
 
     public function copiedFrom(): BelongsTo
     {
-        return $this->belongsTo(self::class, 'copied_from_id');
+        return $this->belongsTo(self::class, 'copied_from_id')->withTrashed();
     }
 
     public function correctionLineage(): HasOne
