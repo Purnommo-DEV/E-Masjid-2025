@@ -94,7 +94,9 @@
             </span>
         </div>
         <form method="get" class="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2 sm:p-6 xl:grid-cols-5">
-            @if(!empty($filters['friday_date']))<input type="hidden" name="friday_date" value="{{ $filters['friday_date'] }}">@endif
+            @foreach(['friday_date', 'friday_previous_date', 'friday_current_date'] as $fridayFilter)
+                @if(!empty($filters[$fridayFilter]))<input type="hidden" name="{{ $fridayFilter }}" value="{{ $filters[$fridayFilter] }}">@endif
+            @endforeach
             <label class="block text-sm font-semibold text-slate-700">
                 Tanggal mulai
                 <input type="date" name="from" value="{{ $filters['from'] ?? '' }}"

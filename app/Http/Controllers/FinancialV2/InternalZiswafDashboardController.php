@@ -99,6 +99,7 @@ final class InternalZiswafDashboardController
     public function index(Request $request)
     {
         $input = $this->validated($request);
+        $this->fridayReports->period($input['friday_date'] ?? null, $input['friday_previous_date'] ?? null, $input['friday_current_date'] ?? null);
         $summary = $this->summaryContext($input, true);
         $entity = $summary['entity'];
         $latest = $summary['latest'];
@@ -173,7 +174,7 @@ final class InternalZiswafDashboardController
             'transactions' => $transactions,
             'operationalDistributions' => $operationalDistributions,
             'options' => $this->options($entity),
-            'fridayReport' => $this->fridayReports->report($entity, $input['friday_date'] ?? null),
+            'fridayReport' => $this->fridayReports->report($entity, $input['friday_date'] ?? null, $input['friday_previous_date'] ?? null, $input['friday_current_date'] ?? null),
         ]);
     }
 
@@ -364,6 +365,8 @@ final class InternalZiswafDashboardController
     {
         return $request->validate([
             'friday_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:1900-01-01', 'before_or_equal:9998-12-31'],
+            'friday_previous_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:1900-01-01', 'before_or_equal:9998-12-31'],
+            'friday_current_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:1900-01-01', 'before_or_equal:9998-12-31', ...($request->filled('friday_previous_date') ? ['after_or_equal:friday_previous_date'] : [])],
             'from' => ['nullable', 'date_format:Y-m-d'], 'through' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
             'fund_id' => ['nullable', 'uuid'], 'program_id' => ['nullable', 'uuid'], 'category_id' => ['nullable', 'uuid'],
             'type' => ['nullable', 'string', 'max:40'], 'status' => ['nullable', Rule::in(['posted'])],
