@@ -2,6 +2,8 @@
 
 namespace App\Domain\FinancialV2\Reporting;
 
+use App\Models\FinancialV2\Distribution;
+
 use App\Domain\FinancialV2\DecimalAmount;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Collection;
@@ -22,7 +24,7 @@ final class DistributionReportingService
      */
     public function operationalScope(string $entityId, array $fundIds, bool $restricted = false): array
     {
-        $bounds = DB::table('financial_v2_distributions')
+        $bounds = Distribution::operationalTable()
             ->where('accounting_entity_id', $entityId)
             ->selectRaw('MIN(starts_on) as starts_on, MAX(ends_on) as ends_on')
             ->first();
@@ -41,7 +43,7 @@ final class DistributionReportingService
     {
         $itemTotals = DB::table('financial_v2_distribution_items')->select('distribution_id')
             ->selectRaw('COUNT(*) as recipient_count, SUM(amount) as operational_total')->groupBy('distribution_id');
-        $events = DB::table('financial_v2_distributions as distribution')
+        $events = Distribution::operationalTable('distribution')
             ->join('financial_v2_programs as program', 'program.id', '=', 'distribution.program_id')
             ->leftJoinSub($itemTotals, 'items', fn ($j) => $j->on('items.distribution_id', '=', 'distribution.id'))
             ->leftJoin('financial_v2_fund_realizations as realization', 'realization.id', '=', 'distribution.realization_id')
@@ -142,7 +144,7 @@ final class DistributionReportingService
         $latestCorrectionNumbers = DB::table('financial_v2_distribution_item_identity_corrections')
             ->select('distribution_item_id')->selectRaw('MAX(correction_no) as correction_no')->groupBy('distribution_item_id');
         $unique = DB::table('financial_v2_distribution_items as item')
-            ->join('financial_v2_distributions as distribution', 'distribution.id', '=', 'item.distribution_id')
+            ->joinSub(Distribution::query()->select('financial_v2_distributions.*'), 'distribution', 'distribution.id', '=', 'item.distribution_id')
             ->leftJoinSub($latestCorrectionNumbers, 'latest_identity_correction_no', fn ($join) => $join->on('latest_identity_correction_no.distribution_item_id', '=', 'item.id'))
             ->leftJoin('financial_v2_distribution_item_identity_corrections as identity_correction', function (JoinClause $join): void {
                 $join->on('identity_correction.distribution_item_id', '=', 'item.id')
@@ -157,7 +159,7 @@ final class DistributionReportingService
         ] + ($public ? [] : ['operational_total' => DecimalAmount::sum($group->pluck('operational_total'))]))->values()->all();
 
         $regions = DB::table('financial_v2_distribution_items as item')
-            ->join('financial_v2_distributions as distribution', 'distribution.id', '=', 'item.distribution_id')
+            ->joinSub(Distribution::query()->select('financial_v2_distributions.*'), 'distribution', 'distribution.id', '=', 'item.distribution_id')
             ->leftJoinSub($latestCorrectionNumbers, 'latest_identity_correction_no', fn ($join) => $join->on('latest_identity_correction_no.distribution_item_id', '=', 'item.id'))
             ->leftJoin('financial_v2_distribution_item_identity_corrections as identity_correction', function (JoinClause $join): void {
                 $join->on('identity_correction.distribution_item_id', '=', 'item.id')

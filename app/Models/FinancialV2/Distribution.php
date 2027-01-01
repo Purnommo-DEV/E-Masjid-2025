@@ -12,6 +12,17 @@ class Distribution extends FinancialV2Model
 {
     use SoftDeletes;
 
+    /** Canonical scoped source for SQL aggregates/joins, including future reports. */
+    public static function operationalTable(string $alias = 'financial_v2_distributions'): \Illuminate\Database\Query\Builder
+    {
+        return \Illuminate\Support\Facades\DB::query()->fromSub(static::query()->select('financial_v2_distributions.*')->toBase(), $alias);
+    }
+
+    public static function canManageArchive(?\App\Models\User $user): bool
+    {
+        return $user !== null && ($user->hasRole('SuperAdmin') || $user->can('edit penyaluran ziswaf'));
+    }
+
     protected $table = 'financial_v2_distributions';
 
     protected $casts = ['starts_on' => 'date', 'ends_on' => 'date', 'finalized_at' => 'datetime'];
@@ -55,7 +66,7 @@ class Distribution extends FinancialV2Model
 
     public function copiedFrom(): BelongsTo
     {
-        return $this->belongsTo(self::class, 'copied_from_id')->withTrashed();
+        return $this->belongsTo(self::class, 'copied_from_id');
     }
 
     public function correctionLineage(): HasOne

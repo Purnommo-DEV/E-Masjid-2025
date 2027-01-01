@@ -16,7 +16,9 @@
 <div class="flex flex-wrap items-center gap-3 text-sm" role="group" aria-label="Aksi penyaluran {{ $row->program->name }} periode {{ $row->period_label }}" data-distribution-action-group>
 <a class="link whitespace-nowrap" href="{{ route('financial-v2.distributions.show', ['distribution' => $row->id, 'entity' => $entity->id]) }}">{{ $editableDraft ? 'Detail / edit' : 'Detail' }}</a>
 <button type="button" class="link whitespace-nowrap rounded px-1 font-semibold text-primary hover:opacity-75" onclick="document.getElementById('edit-period-{{ $surface }}-{{ $row->id }}').showModal()">Edit periode</button>
+@if(\App\Models\FinancialV2\Distribution::canManageArchive(auth()->user()))
 <button type="button" class="link whitespace-nowrap rounded px-1 font-semibold text-error hover:opacity-75" aria-label="Hapus penyaluran {{ $row->period_label }}" data-delete-distribution-trigger onclick="document.getElementById('delete-distribution-{{ $surface }}-{{ $row->id }}').showModal()">Hapus</button>
+@endif
 <dialog id="edit-period-{{ $surface }}-{{ $row->id }}" class="modal modal-bottom sm:modal-middle" aria-labelledby="edit-period-title-{{ $surface }}-{{ $row->id }}">
     <div class="modal-box w-full max-w-lg p-5 text-left sm:p-6">
         <form method="dialog"><button class="btn btn-circle btn-ghost btn-sm absolute right-3 top-3" aria-label="Tutup">✕</button></form>

@@ -348,7 +348,7 @@ Route::middleware(['internal.ziswaf', 'throttle:120,1'])->prefix('internal/ziswa
     Route::get('/', [InternalZiswafDashboardController::class, 'index'])->name('dashboard');
     Route::get('/ringkasan.pdf', [InternalZiswafDashboardController::class, 'summaryPdf'])->name('summary.pdf');
     Route::get('/transaksi/{transaction}', [InternalZiswafDashboardController::class, 'transaction'])->name('transactions.show');
-    Route::get('/penyaluran/{distribution}', [InternalZiswafDashboardController::class, 'distribution'])->withTrashed()->name('distributions.show');
+    Route::get('/penyaluran/{distribution}', [InternalZiswafDashboardController::class, 'distribution'])->name('distributions.show');
     Route::get('/transaksi/{transaction}/dokumen/{attachment}/{disposition?}', [InternalZiswafDashboardController::class, 'attachment'])
         ->where('disposition', 'view|download')->name('attachments.open');
 });

@@ -19,6 +19,7 @@ final class DistributionItemIdentityCorrection extends FinancialV2Model
 
     protected static function booted(): void
     {
+        static::addGlobalScope('active_distribution', fn ($query) => $query->whereHas('item'));
         static::updating(fn () => throw new \DomainException('Distribution identity corrections are append-only.'));
         static::deleting(fn () => throw new \DomainException('Distribution identity corrections are append-only.'));
     }

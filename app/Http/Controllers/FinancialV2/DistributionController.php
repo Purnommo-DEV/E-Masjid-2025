@@ -351,13 +351,18 @@ final class DistributionController
         }
         $entity = $this->context($request);
         $request->validate(['archive' => 'nullable|in:active,archived,all', 'program_id' => 'nullable|uuid', 'next_start' => 'nullable|date_format:Y-m-d', 'next_end' => 'nullable|date_format:Y-m-d']);
+        if (in_array($request->input('archive'), ['archived', 'all'], true)) abort_unless(Distribution::canManageArchive($request->user()), 403);
         $programs = Program::forEntity($entity->id)->orderBy('name')->get();
+        $filterPrograms = Program::forEntity($entity->id)->whereHas('distributions', function ($query) use ($request): void {
+            if ($request->input('archive') === 'archived') $query->onlyTrashed();
+            if ($request->input('archive') === 'all') $query->withTrashed();
+        })->orderBy('name')->get();
         $distributions = Distribution::forEntity($entity->id)->when($request->input('program_id'), fn ($q, $id) => $q->where('program_id', $id))
             ->when($request->input('archive') === 'archived', fn ($q) => $q->onlyTrashed())
             ->when($request->input('archive') === 'all', fn ($q) => $q->withTrashed())
-            ->with(['program', 'realization.transaction'])->withCount('items')->withSum('items', 'amount')->orderByDesc('starts_on')->paginate(20)->withQueryString();
+            ->with(['program', 'realization.transaction'])->withCount(['items' => fn ($q) => $q->withoutGlobalScope('active_distribution')])->withSum(['items' => fn ($q) => $q->withoutGlobalScope('active_distribution')], 'amount')->orderByDesc('starts_on')->paginate(20)->withQueryString();
 
-        return view('masjid.mrj.admin.financial-v2.distributions.index', compact('entity', 'programs', 'distributions'));
+        return view('masjid.mrj.admin.financial-v2.distributions.index', compact('entity', 'programs', 'filterPrograms', 'distributions'));
     }
 
     public function store(Request $request)
@@ -675,7 +680,7 @@ final class DistributionController
 
     public function destroy(Request $request, string $distribution)
     {
-        abort_unless($request->user(), 403);
+        abort_unless(Distribution::canManageArchive($request->user()), 403);
         $entity = $this->context($request);
         $filters = $request->validate(['archive' => 'nullable|in:active,archived,all', 'program_id' => 'nullable|uuid', 'page' => 'nullable|integer|min:1']);
         $this->service->deleteDistribution($entity->id, $distribution, $request->user()->id);
@@ -686,7 +691,7 @@ final class DistributionController
 
     public function restore(Request $request, string $distribution)
     {
-        abort_unless($request->user(), 403);
+        abort_unless(Distribution::canManageArchive($request->user()), 403);
         $entity = $this->context($request);
         $filters = $request->validate(['archive' => 'nullable|in:active,archived,all', 'program_id' => 'nullable|uuid', 'page' => 'nullable|integer|min:1']);
         $this->service->restoreDistribution($entity->id, $distribution, $request->user()->id);

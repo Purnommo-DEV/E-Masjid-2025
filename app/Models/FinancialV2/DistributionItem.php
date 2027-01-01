@@ -14,6 +14,7 @@ class DistributionItem extends FinancialV2Model
 
     protected static function booted(): void
     {
+        static::addGlobalScope('active_distribution', fn ($query) => $query->whereHas('distribution'));
         $guard = function (self $model): void {
             foreach (array_unique(array_filter([$model->distribution_id, $model->getOriginal('distribution_id')])) as $id) {
                 $parent = Distribution::findOrFail($id);
@@ -28,7 +29,7 @@ class DistributionItem extends FinancialV2Model
 
     public function distribution(): BelongsTo
     {
-        return $this->belongsTo(Distribution::class)->withTrashed();
+        return $this->belongsTo(Distribution::class);
     }
 
     public function beneficiary(): BelongsTo

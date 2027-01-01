@@ -2,6 +2,8 @@
 
 namespace App\Domain\FinancialV2\Reporting;
 
+use App\Models\FinancialV2\Distribution;
+
 use App\Domain\FinancialV2\DecimalAmount as Amount;
 use App\Models\FinancialV2\AccountingEntity;
 use Carbon\CarbonImmutable;
@@ -98,7 +100,7 @@ final class FridayZiswafReportService
             $totals['liquidity_difference'] = Amount::subtract($totals['closing'], Amount::sum(array_column($accounts, 'balance')));
             $totals['opening_liquidity_difference'] = Amount::subtract($totals['opening'], Amount::sum(array_column($openingAccounts, 'balance')));
             $transactions = $movementLines === [] ? [] : $this->transactions($entity, $ids, $from, $period['as_of'], $movementLines);
-            $hasEvents = ! $empty && $ids !== [] && DB::table('financial_v2_distributions')
+            $hasEvents = ! $empty && $ids !== [] && Distribution::operationalTable()
                 ->where('accounting_entity_id', $entity->id)->where('starts_on', '<=', $period['as_of'])->where('ends_on', '>=', $from)->exists();
             $events = $hasEvents ? $this->distributions->report($entity->id, $from, $period['as_of'], $ids, null, false, false, true)['events'] : [];
             $latestAccountingDate = $ids === [] ? null : $this->ledger->ledger($entity->id, $period['as_of'])

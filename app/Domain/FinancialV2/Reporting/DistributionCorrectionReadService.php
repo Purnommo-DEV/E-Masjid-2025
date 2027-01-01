@@ -30,7 +30,7 @@ final class DistributionCorrectionReadService
         }
 
         return DB::table('financial_v2_distribution_correction_lineages as distribution_lineage')
-            ->join('financial_v2_distributions as distribution', 'distribution.id', '=', 'distribution_lineage.original_distribution_id')
+            ->joinSub(Distribution::query()->select('financial_v2_distributions.*'), 'distribution', 'distribution.id', '=', 'distribution_lineage.original_distribution_id')
             ->join('financial_v2_replacement_realization_lineages as realization_lineage', 'realization_lineage.id', '=', 'distribution_lineage.replacement_realization_lineage_id')
             ->join('financial_v2_fund_realizations as replacement_realization', 'replacement_realization.id', '=', 'distribution_lineage.replacement_realization_id')
             ->where('distribution_lineage.accounting_entity_id', $entityId)
