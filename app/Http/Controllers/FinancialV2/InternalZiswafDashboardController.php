@@ -4,6 +4,7 @@ namespace App\Http\Controllers\FinancialV2;
 
 use App\Domain\FinancialV2\DecimalAmount;
 use App\Domain\FinancialV2\Reporting\FinancialReportService;
+use App\Domain\FinancialV2\Reporting\FridayZiswafReportService;
 use App\Domain\FinancialV2\Reporting\DistributionReportingService;
 use App\Domain\FinancialV2\Reporting\PostedLedgerQuery;
 use App\Domain\FinancialV2\Reporting\InternalZiswafScope;
@@ -38,6 +39,7 @@ final class InternalZiswafDashboardController
         private readonly PublicZiswafReportService $publicReports,
         private readonly ZiswafRunningBalanceService $runningBalances,
         private readonly DistributionReportingService $distributionReports,
+        private readonly FridayZiswafReportService $fridayReports,
     ) {}
 
     public function preview(Request $request)
@@ -171,6 +173,7 @@ final class InternalZiswafDashboardController
             'transactions' => $transactions,
             'operationalDistributions' => $operationalDistributions,
             'options' => $this->options($entity),
+            'fridayReport' => $this->fridayReports->report($entity, $input['friday_date'] ?? null),
         ]);
     }
 
@@ -360,6 +363,7 @@ final class InternalZiswafDashboardController
     private function validated(Request $request): array
     {
         return $request->validate([
+            'friday_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:1900-01-01', 'before_or_equal:9998-12-31'],
             'from' => ['nullable', 'date_format:Y-m-d'], 'through' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
             'fund_id' => ['nullable', 'uuid'], 'program_id' => ['nullable', 'uuid'], 'category_id' => ['nullable', 'uuid'],
             'type' => ['nullable', 'string', 'max:40'], 'status' => ['nullable', Rule::in(['posted'])],

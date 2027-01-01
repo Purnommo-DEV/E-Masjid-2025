@@ -1,4 +1,5 @@
 import '../css/app.css'
+import './friday-ziswaf-report'
 
 import Alpine from 'alpinejs'
 import collapse from '@alpinejs/collapse'

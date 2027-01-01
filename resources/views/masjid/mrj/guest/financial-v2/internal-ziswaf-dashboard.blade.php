@@ -80,6 +80,8 @@
             @foreach ($errors->all() as $message)<p>{{ $message }}</p>@endforeach
         </div>
     @endif
+    @include('masjid.mrj.guest.financial-v2.partials.friday-ziswaf-report')
+
     {{-- Filter laporan --}}
     <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div class="flex flex-col gap-1 border-b border-slate-100 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
@@ -92,6 +94,7 @@
             </span>
         </div>
         <form method="get" class="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2 sm:p-6 xl:grid-cols-5">
+            @if(!empty($filters['friday_date']))<input type="hidden" name="friday_date" value="{{ $filters['friday_date'] }}">@endif
             <label class="block text-sm font-semibold text-slate-700">
                 Tanggal mulai
                 <input type="date" name="from" value="{{ $filters['from'] ?? '' }}"
