@@ -33,10 +33,7 @@ final class DistributionReportingService
             return ['events' => [], 'programs' => [], 'regions' => [], 'unique_beneficiaries' => 0, 'distribution_events' => 0];
         }
 
-        $latestAccountingDate = $this->ledger->latestAccountingDate($entityId);
-        $through = max((string) $bounds->ends_on, (string) ($latestAccountingDate ?: $bounds->ends_on));
-
-        return $this->report($entityId, (string) $bounds->starts_on, $through, $fundIds, restricted: $restricted);
+        return $this->report($entityId, (string) $bounds->starts_on, (string) $bounds->ends_on, $fundIds, restricted: $restricted);
     }
 
     public function report(string $entityId, string $from, string $through, array $fundIds, ?string $programId = null, bool $public = false, bool $fundFiltered = false, bool $restricted = false): array
@@ -85,13 +82,10 @@ final class DistributionReportingService
             ? (new InternalZiswafScope($this->ledger))->permissions($entityId, $fundIds, $events->pluck('transaction_id')->filter()->all())
             : [];
 
-        // Same expense/type source as canonical programExpenseFunding, never item amounts as actuals.
-        // A Distribution selected by its operational period may be backed by an
-        // accounting-date replacement before $from. Its linked realization is
-        // therefore cumulative through $through, while still constrained to
-        // the one verified effective transaction resolved above.
+        // The operational range selects activities. A linked realization can post
+        // outside that range, so resolve its posted expense independently of it.
         $factTransaction = $restricted ? 'COALESCE(original_transaction.id, financial_transaction.id)' : 'financial_transaction.id';
-        $facts = $this->ledger->ledger($entityId, $through)
+        $facts = $this->ledger->ledger($entityId, throughAccountingDate: null)
             ->join('financial_v2_accounts as account', 'account.id', '=', 'ledger.account_id')
             ->where('account.account_class', 'expense')
             ->when($restricted,

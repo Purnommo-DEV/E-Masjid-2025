@@ -3,6 +3,7 @@
 namespace App\Models\FinancialV2;
 
 use App\Domain\FinancialV2\DistributionDeletionGuard;
+use App\Domain\FinancialV2\DistributionPeriodWriteGuard;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
@@ -20,6 +21,11 @@ class Distribution extends FinancialV2Model
 
     public static function canManageArchive(?\App\Models\User $user): bool
     {
+        return self::canEditPeriod($user);
+    }
+
+    public static function canEditPeriod(?\App\Models\User $user): bool
+    {
         return $user !== null && ($user->hasRole('SuperAdmin') || $user->can('edit penyaluran ziswaf'));
     }
 
@@ -30,12 +36,15 @@ class Distribution extends FinancialV2Model
     protected static function booted(): void
     {
         static::updating(function (self $model): void {
+            if ($model->isDirty(['period_label', 'starts_on', 'ends_on'])) {
+                DistributionPeriodWriteGuard::assertEdit();
+            }
             if ($model->isDirty('deleted_at')) {
                 DistributionDeletionGuard::assertDeletionWrite();
             }
             $stored = self::withTrashed()->findOrFail($model->id);
             if ($stored->status !== 'draft' || $stored->realization_id !== null) {
-                $metadataFields = ['period_label', 'revision', 'updated_by_user_id', 'updated_at', 'deleted_at'];
+                $metadataFields = ['period_label', 'starts_on', 'ends_on', 'revision', 'updated_by_user_id', 'updated_at', 'deleted_at'];
                 if (array_diff(array_keys($model->getDirty()), $metadataFields) !== []) {
                     throw new \DomainException('Finalized distribution financial and operational facts are immutable.');
                 }

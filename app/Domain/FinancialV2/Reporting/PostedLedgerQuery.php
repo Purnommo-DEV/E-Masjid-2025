@@ -40,7 +40,7 @@ final class PostedLedgerQuery
         return $date ? (string) $date : null;
     }
 
-    public function ledger(string $entityId, string $throughAccountingDate): Builder
+    public function ledger(string $entityId, ?string $throughAccountingDate): Builder
     {
         return DB::table('financial_v2_ledger_entries as ledger')
             ->join('financial_v2_journal_lines as journal_line', fn (JoinClause $join) => $this->joinLedgerToJournalLine($join))
@@ -52,7 +52,7 @@ final class PostedLedgerQuery
             ->leftJoin('financial_v2_transaction_types as original_transaction_type', fn (JoinClause $join) => $this->joinBinary($join, 'original_transaction_type.id', 'original_transaction.transaction_type_id'))
             ->leftJoin('financial_v2_vouchers as voucher', fn (JoinClause $join) => $this->joinBinary($join, 'voucher.transaction_id', 'financial_transaction.id'))
             ->where('ledger.accounting_entity_id', $entityId)
-            ->where('ledger.accounting_date', '<=', $throughAccountingDate)
+            ->when($throughAccountingDate !== null, fn (Builder $query) => $query->where('ledger.accounting_date', '<=', $throughAccountingDate))
             ->where('journal.journal_status', 'posted');
     }
 

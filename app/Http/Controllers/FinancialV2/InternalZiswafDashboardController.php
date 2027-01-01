@@ -289,7 +289,11 @@ final class InternalZiswafDashboardController
         $latestCorrectionNumbers = DB::table('financial_v2_distribution_item_identity_corrections')
             ->select('distribution_item_id')->selectRaw('MAX(correction_no) as correction_no')->groupBy('distribution_item_id');
         $effectiveSnapshot = 'COALESCE(identity_correction.corrected_identity_snapshot, financial_v2_distribution_items.identity_snapshot)';
-        $snapshotValue = fn (string $field): string => "JSON_UNQUOTE(JSON_EXTRACT({$effectiveSnapshot}, '$.{$field}'))";
+        $snapshotValue = function (string $field) use ($effectiveSnapshot): string {
+            $value = "JSON_EXTRACT({$effectiveSnapshot}, '$.{$field}')";
+
+            return "CASE WHEN JSON_TYPE({$value}) = 'NULL' THEN NULL ELSE JSON_UNQUOTE({$value}) END";
+        };
         $itemsQuery = $distribution->items()
             ->leftJoinSub($latestCorrectionNumbers, 'latest_identity_correction_no', fn ($join) => $join->on('latest_identity_correction_no.distribution_item_id', '=', 'financial_v2_distribution_items.id'))
             ->leftJoin('financial_v2_distribution_item_identity_corrections as identity_correction', function ($join): void {

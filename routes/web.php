@@ -494,7 +494,7 @@ Route::middleware(['auth'])->group(function () {
         Route::get('/penyaluran/{distribution}', [DistributionController::class, 'show'])->name('distributions.show');
         Route::get('/penyaluran/{distribution}/export', [DistributionController::class, 'export'])->whereUuid('distribution')->name('distributions.export');
         Route::get('/penyaluran/{distribution}/export-acuan', [DistributionController::class, 'exportReference'])->whereUuid('distribution')->name('distributions.export-reference');
-        Route::patch('/penyaluran/{distribution}/periode', [DistributionController::class, 'updatePeriodLabel'])->name('distributions.period.update');
+        Route::patch('/penyaluran/{distribution}/periode', [DistributionController::class, 'updatePeriod'])->whereUuid('distribution')->name('distributions.period.update');
         Route::post('/penyaluran/{distribution}/pulihkan', [DistributionController::class, 'restore'])->name('distributions.restore');
         Route::delete('/penyaluran/{distribution}', [DistributionController::class, 'destroy'])->name('distributions.destroy');
         Route::post('/penyaluran/{distribution}/penerima', [DistributionController::class, 'item'])->name('distributions.items.store');

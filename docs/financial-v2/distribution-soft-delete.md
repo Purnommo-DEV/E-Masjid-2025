@@ -37,3 +37,8 @@ Migration sudah diterapkan pada database lokal mrj_prod_okt dan skema uji mrj_te
 Runner .codex-tmp/friday-test-bootstrap.php menggunakan mrj_test_db yang telah disiapkan dan rollback fixture setiap test. Tes utama arsip, akses internal dan laporan Jumat: 27 lulus, 254 assertion. Cakupan meliputi semua status, UUID baru, periode duplikat aktif, reservasi realisasi arsip, restore, konflik restore, filter dan redirect, akses lintas entity, audit, serta identitas seluruh snapshot keuangan dan laporan Jumat sebelum/sesudah arsip. Build Vite berhasil. Lint PHP dan whitespace diperiksa.
 
 Log utama: storage/logs/distribution-archive.log. Log regresi gabungan: storage/logs/distribution-archive-full.log. Suite penyaluran lama memiliki tujuh kegagalan baseline yang sudah direproduksi pada kode awal dalam evaluasi sebelumnya (pesan status, label RT/RW, konfigurasi bukti payment, tampilan penautan dan jenis exception); tidak mengubah logika finansial untuk memaksakan kelulusan tes lama tersebut.
+
+
+## Standar visibilitas global (audit lanjutan)
+
+Ketentuan terbaru menggantikan penjelasan lama tentang pembacaan arsip: seluruh fitur operasional, termasuk rincian internal dan agregasi laporan, wajib mengecualikan arsip. Hanya total finansial posted ledger tetap dipertahankan. Arsip/pemulihan serta daftar archive/all membutuhkan SuperAdmin atau izin edit penyaluran ziswaf. Lihat archive-visibility-audit.md untuk inventaris lengkap dan pengecualian audit/keuangan.

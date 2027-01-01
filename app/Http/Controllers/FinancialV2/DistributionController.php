@@ -666,16 +666,20 @@ final class DistributionController
         ]);
     }
 
-    public function updatePeriodLabel(Request $request, string $distribution)
+    public function updatePeriod(Request $request, string $distribution)
     {
+        abort_unless(Distribution::canEditPeriod($request->user()), 403);
         $entity = $this->context($request);
-        $this->service->updatePeriodLabel($entity->id, $distribution, $request->all(), $request->user()->id);
+        $filters = $request->validate(['archive' => 'nullable|in:active,all', 'program_id' => 'nullable|uuid', 'page' => 'nullable|integer|min:1']);
+        $warning = $this->service->updatePeriod($entity->id, $distribution, $request->all(), $request->user()->id);
 
-        return redirect()->route('financial-v2.distributions.index', [
-            'entity' => $entity->id,
-            'program_id' => $request->input('program_id'),
-            'page' => $request->input('page'),
-        ])->with('success', 'Label periode penyaluran berhasil diperbarui. Tanggal bisnis dan data keuangan tidak berubah.');
+        $response = redirect()->route('financial-v2.distributions.index', ['entity' => $entity->id] + $filters)
+            ->with('success', 'Periode bisnis penyaluran berhasil diperbarui.');
+        if ($warning !== null) {
+            $response->with('distribution_period_warning', $warning);
+        }
+
+        return $response;
     }
 
     public function destroy(Request $request, string $distribution)

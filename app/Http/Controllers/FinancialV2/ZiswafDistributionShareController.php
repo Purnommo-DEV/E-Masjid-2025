@@ -4,7 +4,6 @@ namespace App\Http\Controllers\FinancialV2;
 
 use App\Domain\FinancialV2\DecimalAmount;
 use App\Domain\FinancialV2\Reporting\DistributionReportingService;
-use App\Domain\FinancialV2\Reporting\PostedLedgerQuery;
 use App\Domain\FinancialV2\Reporting\ZiswafFundScope;
 use App\Models\FinancialV2\AccountingEntity;
 use App\Models\FinancialV2\Distribution;
@@ -18,7 +17,6 @@ final class ZiswafDistributionShareController
     public function __construct(
         private readonly DistributionReportingService $reports,
         private readonly ZiswafFundScope $fundScope,
-        private readonly PostedLedgerQuery $ledger,
     ) {}
 
     public function __invoke(Request $request, string $entity, string $distribution)
@@ -27,8 +25,7 @@ final class ZiswafDistributionShareController
             ->where('id', (string) config('financial_reporting.internal_ziswaf_dashboard.entity_id'))
             ->findOrFail($entity);
         $record = Distribution::query()->where('accounting_entity_id', $accountingEntity->id)->findOrFail($distribution);
-        $through = max($record->ends_on->toDateString(), (string) ($this->ledger->latestAccountingDate($entity) ?: $record->ends_on->toDateString()));
-        $report = $this->reports->report($entity, $record->starts_on->toDateString(), $through, $this->fundScope->ids($accountingEntity), restricted: true);
+        $report = $this->reports->report($entity, $record->starts_on->toDateString(), $record->ends_on->toDateString(), $this->fundScope->ids($accountingEntity), restricted: true);
         $event = collect($report['events'])->firstWhere('distribution_id', $record->id);
         abort_unless($event !== null && ZiswafPdfQrCode::shareable($event), 404);
 

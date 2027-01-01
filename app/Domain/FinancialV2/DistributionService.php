@@ -2,9 +2,11 @@
 
 namespace App\Domain\FinancialV2;
 
+use App\Domain\FinancialV2\Reporting\DistributionCorrectionReadService;
 use App\Models\FinancialV2\AccountingEntity;
 use App\Models\FinancialV2\Counterparty;
 use App\Models\FinancialV2\Distribution;
+use App\Models\FinancialV2\FundRealization;
 use App\Models\FinancialV2\Program;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
@@ -19,6 +21,7 @@ final class DistributionService
     public function __construct(
         private readonly AuditTrailService $audit,
         private readonly DistributionRealizationLinkService $realizationLinks,
+        private readonly DistributionCorrectionReadService $distributionCorrections,
     ) {}
 
     public function saveBeneficiary(string $entityId, array $input, ?string $id, ?int $actor): Counterparty
@@ -148,21 +151,31 @@ final class DistributionService
         });
     }
 
-    public function updatePeriodLabel(string $entityId, string $id, array $input, ?int $actor): Distribution
+    /** Returns a warning if the linked payment dates fall outside the corrected period. */
+    public function updatePeriod(string $entityId, string $id, array $input, ?int $actor): ?string
     {
-        $data = Validator::make([
-            'period_label' => trim((string) ($input['period_label'] ?? '')),
-            'revision' => $input['revision'] ?? null,
-        ], [
+        if (is_string($input['period_label'] ?? null)) {
+            $input['period_label'] = trim($input['period_label']);
+        }
+        // Older callers can still submit a label-only edit. Dates are changed as a pair.
+        $hasDateChange = array_key_exists('starts_on', $input) || array_key_exists('ends_on', $input);
+        $data = Validator::make($input, [
             'period_label' => 'required|string|max:100',
             'revision' => 'required|integer|min:0',
-        ], [
+        ] + ($hasDateChange ? [
+            'starts_on' => 'bail|required|date_format:Y-m-d|after_or_equal:1000-01-01|before_or_equal:9999-12-31',
+            'ends_on' => 'bail|required|date_format:Y-m-d|after_or_equal:starts_on|before_or_equal:9999-12-31',
+        ] : []), [
             'period_label.required' => 'Label periode wajib diisi.',
             'period_label.max' => 'Label periode maksimal 100 karakter.',
             'revision.required' => 'Versi data tidak tersedia. Muat ulang halaman sebelum menyimpan.',
+            'starts_on.*' => 'Tanggal mulai periode bisnis wajib diisi dengan tanggal yang valid.',
+            'ends_on.required' => 'Tanggal selesai periode bisnis wajib diisi.',
+            'ends_on.after_or_equal' => 'Tanggal selesai periode bisnis tidak boleh mendahului tanggal mulai.',
+            'ends_on.*' => 'Tanggal selesai periode bisnis harus berupa tanggal yang valid.',
         ])->validate();
 
-        return DB::transaction(function () use ($entityId, $id, $data, $actor): Distribution {
+        return DB::transaction(function () use ($entityId, $id, $data, $actor): ?string {
             AccountingEntity::whereKey($entityId)->where('status', 'active')->lockForUpdate()->firstOrFail();
             $distribution = Distribution::forEntity($entityId)->lockForUpdate()->findOrFail($id);
             $this->require((int) $data['revision'] === (int) $distribution->revision, 'Data telah berubah. Muat ulang sebelum menyimpan.');
@@ -173,21 +186,73 @@ final class DistributionService
                 'ends_on' => $distribution->ends_on->toDateString(),
                 'revision' => $distribution->revision,
             ];
-            $distribution->update([
-                'period_label' => trim($data['period_label']),
+            $startsOn = $data['starts_on'] ?? $before['starts_on'];
+            $endsOn = $data['ends_on'] ?? $before['ends_on'];
+            $rangeChanged = $startsOn !== $before['starts_on'] || $endsOn !== $before['ends_on'];
+            if ($rangeChanged) {
+                $overlap = Distribution::forEntity($entityId)->where('program_id', $distribution->program_id)
+                    ->whereKeyNot($distribution->id)
+                    ->where('starts_on', '<=', $endsOn)->where('ends_on', '>=', $startsOn)->exists();
+                $this->require(! $overlap, 'Periode ini bertumpang tindih dengan penyaluran aktif lain pada program yang sama.');
+            }
+            $warning = $rangeChanged ? $this->validatePeriodRealization($distribution, $startsOn, $endsOn) : null;
+
+            DistributionPeriodWriteGuard::withinEdit(fn () => $distribution->update([
+                'period_label' => $data['period_label'],
+                'starts_on' => $startsOn,
+                'ends_on' => $endsOn,
                 'revision' => $distribution->revision + 1,
                 'updated_by_user_id' => $actor,
-            ]);
+            ]));
             $after = [
                 'period_label' => $distribution->period_label,
                 'starts_on' => $distribution->starts_on->toDateString(),
                 'ends_on' => $distribution->ends_on->toDateString(),
                 'revision' => $distribution->revision,
             ];
-            $this->audit->record($entityId, 'distribution.period_label_updated', 'ziswaf_distribution', $distribution->id, (string) Str::uuid(), $actor, $before, $after);
+            if ($warning !== null) {
+                $after['financial_link_warning'] = $warning;
+            }
+            $event = $rangeChanged ? 'distribution.period_updated' : 'distribution.period_label_updated';
+            $this->audit->record($entityId, $event, 'ziswaf_distribution', $distribution->id, (string) Str::uuid(), $actor, $before, $after);
 
-            return $distribution->fresh();
-        });
+            return $warning;
+        }, 3);
+    }
+
+    private function validatePeriodRealization(Distribution $distribution, string $startsOn, string $endsOn): ?string
+    {
+        if ($distribution->realization_id === null) {
+            $this->require($distribution->status !== 'finalized', 'Penyaluran final tidak memiliki realisasi terkait. Periksa relasi finansial sebelum mengubah tanggal.');
+
+            return null;
+        }
+
+        $entityId = $distribution->accounting_entity_id;
+        $realizationId = $this->distributionCorrections->verifiedEffectiveRealizationIds($entityId, [$distribution->id])
+            ->get($distribution->id, $distribution->realization_id);
+        $realization = FundRealization::forEntity($entityId)->with([
+            'transaction.type', 'transaction.latestDateCorrection', 'transaction.splits.account',
+            'budgetAllocationVersion.allocation',
+        ])->find($realizationId);
+        $transaction = $realization?->transaction;
+        $allocation = $realization?->budgetAllocationVersion?->allocation;
+        $this->require($transaction && $transaction->accounting_entity_id === $entityId
+            && $transaction->type?->code === TransactionTypeCode::Payment->value
+            && ($realization->budget_allocation_version_id === null || $allocation?->program_id === $distribution->program_id)
+            && $transaction->splits->isNotEmpty()
+            && $transaction->splits->every(fn ($split): bool => $split->program_id === $distribution->program_id
+                && $split->account?->account_class === 'expense'),
+            'Realisasi atau transaksi terkait tidak sesuai dengan entitas dan program penyaluran. Periksa relasi finansial sebelum mengubah tanggal.');
+
+        $businessDate = $transaction->effective_business_date?->toDateString();
+        $accountingDate = $transaction->accounting_date?->toDateString();
+        $outside = fn (?string $date): bool => $date !== null && ($date < $startsOn || $date > $endsOn);
+        if ($outside($businessDate) || $outside($accountingDate)) {
+            return 'Transaksi terkait berada di luar periode bisnis yang baru. Tanggal bisnis transaksi: '.($businessDate ?? '—').', tanggal akuntansi: '.($accountingDate ?? '—').'. Realisasi tetap tertaut pada penyaluran ini.';
+        }
+
+        return null;
     }
 
     public function item(string $entityId, string $id, array $input, ?string $itemId, bool $remove, ?int $actor): Distribution
